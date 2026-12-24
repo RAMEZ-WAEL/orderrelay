@@ -56,7 +56,9 @@ for login, (name, groups, companies) in personas.items():
     user = env.ref(f"{NS}.user_{login}", raise_if_not_found=False)  # noqa: F821
     values = {
         "name": name, "login": login, "password": PARAMS["PERSONA_PASSWORD"],  # noqa: F821
-        "group_ids": group(*groups), "company_id": company.id, "company_ids": [Command.set(companies.ids)]}
+        "group_ids": group(*groups), "company_id": company.id, "company_ids": [Command.set(companies.ids)],
+        # Odoo's chat greeting opens on a person's first visit and fills a narrow screen.
+        "odoobot_state": "disabled"}
     if user:
         user.write(values)
     else:
