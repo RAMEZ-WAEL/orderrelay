@@ -16,8 +16,15 @@ def arm(order_id, **steps):
     """arm(16, PUT=["hold"]): what the integration's next requests with each method meet.
 
     "normal"       answered as usual
-    "unavailable"  HTTP 503, and WooCommerce never sees the request
     "hold"         WooCommerce does the work, but the answer is kept back until disarm()
+    "cut"          WooCommerce does the work, but only half of its JSON arrives, with HTTP 200
+    "refuse"       WooCommerce refuses the change with HTTP 400
+
+    WooCommerce never sees the request:
+    "unavailable"  HTTP 503
+    "drop"         the connection closes without an answer
+    "html"         HTTP 200 with a web page
+    "other"        HTTP 200 with another order, the one named by other=17
     """
     plan = uuid.uuid4().hex
     partial = fault_file(order_id).with_suffix(".tmp")

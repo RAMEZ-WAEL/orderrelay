@@ -11,7 +11,9 @@ defined( 'ABSPATH' ) || exit;
 
 if ( 'test' === getenv( 'ORDERRELAY_MODE' ) ) {
 	add_filter( 'rest_pre_dispatch', 'orderrelay_fault_before', 10, 3 );
+	add_filter( 'woocommerce_rest_pre_insert_shop_order_object', 'orderrelay_fault_refuse' );
 	add_filter( 'rest_post_dispatch', 'orderrelay_fault_after', 10, 3 );
+	add_filter( 'rest_pre_serve_request', 'orderrelay_fault_serve', 10, 2 );
 	add_action( 'woocommerce_order_status_changed', 'orderrelay_journal_status', 10, 3 );
 }
 
@@ -34,13 +36,14 @@ function orderrelay_fault_order( $request ) {
 }
 
 /**
- * The armed fault for this order: { "id": "...", "GET": [...], "PUT": [...] }. Each list says what happens to
- * the first, second, ... request with that method after arming: "normal", "unavailable" or "hold".
+ * The armed fault for this order: { "id": "...", "GET": [...], "PUT": [...], "other": 17 }. Each list says what happens
+ * to the first, second, ... request with that method after arming. tools/live/faults.py describes the words.
  */
 function orderrelay_fault_file( $order_id ) {
 	return '/var/orderrelay/faults/' . (int) $order_id . '.json';
 }
 
+/** What this request meets, and the plan that says so, if any. */
 function orderrelay_fault_step( $order_id, $method ) {
 	$file = orderrelay_fault_file( $order_id );
 	$plan = is_file( $file ) ? json_decode( file_get_contents( $file ), true ) : null;
@@ -53,10 +56,17 @@ function orderrelay_fault_step( $order_id, $method ) {
 		$entry = json_decode( $line, true );
 		$seen += 'request' === $entry['event'] && $entry['plan'] === $plan['id'] && $entry['method'] === $method;
 	}
-	return array( $plan[ $method ][ $seen ] ?? 'normal', $plan['id'] );
+	return array( $plan[ $method ][ $seen ] ?? 'normal', $plan );
 }
 
-/** Counts the request, and refuses it before WooCommerce sees it when the plan says so. */
+/** The answer chosen for this HTTP request. Remembered, because it takes effect in different places. */
+function orderrelay_fault_answer( $chosen = null ) {
+	static $answer = 'normal';
+	$answer = $chosen ?? $answer;
+	return $answer;
+}
+
+/** Counts the request, and answers it before WooCommerce sees it when the plan says so. */
 function orderrelay_fault_before( $result, $server, $request ) {
 	static $dispatched = 0;
 	if ( ! defined( 'REST_REQUEST' ) || $dispatched++ ) {
@@ -67,17 +77,51 @@ function orderrelay_fault_before( $result, $server, $request ) {
 		return $result;
 	}
 	list( $answer, $plan ) = orderrelay_fault_step( $order_id, $request->get_method() );
-	orderrelay_journal( $order_id, 'request', array( 'method' => $request->get_method(), 'answer' => $answer, 'plan' => $plan ) );
-	$GLOBALS['orderrelay_hold'] = 'hold' === $answer;
-	return 'unavailable' === $answer
-		? new WP_Error( 'orderrelay_fault', 'Injected failure', array( 'status' => 503 ) )
-		: $result;
+	orderrelay_journal(
+		$order_id,
+		'request',
+		array( 'method' => $request->get_method(), 'answer' => $answer, 'plan' => $plan['id'] ?? null )
+	);
+	switch ( orderrelay_fault_answer( $answer ) ) {
+		case 'unavailable':
+			return new WP_Error( 'orderrelay_fault', 'Injected failure', array( 'status' => 503 ) );
+		case 'drop':
+			header( 'X-Accel-Redirect: /connection-drop' ); // the gateway hangs up without a single byte
+			exit;
+		case 'html':
+			return new WP_REST_Response(); // orderrelay_fault_serve() writes the page
+		case 'other':
+			return rest_do_request( new WP_REST_Request( 'GET', '/wc/v3/orders/' . (int) $plan['other'] ) );
+	}
+	return $result;
+}
+
+/** WooCommerce's own extension point for refusing a change, used the way a store rule would. */
+function orderrelay_fault_refuse( $order ) {
+	return 'refuse' === orderrelay_fault_answer()
+		? new WP_Error( 'orderrelay_refused', 'Injected refusal', array( 'status' => 400 ) )
+		: $order;
+}
+
+/** HTTP 200 with a body that is not the promised JSON. */
+function orderrelay_fault_serve( $served, $response ) {
+	switch ( orderrelay_fault_answer() ) {
+		case 'html':
+			header( 'Content-Type: text/html; charset=UTF-8' );
+			echo '<!doctype html><title>Maintenance</title><p>Back in a minute.</p>';
+			return true;
+		case 'cut':
+			$body = wp_json_encode( $response->get_data() );
+			echo substr( $body, 0, intdiv( strlen( $body ), 2 ) );
+			return true;
+	}
+	return $served;
 }
 
 /** WooCommerce has done the work and saved it. Keep the answer back until the scenario lets go. */
 function orderrelay_fault_after( $response, $server, $request ) {
 	$order_id = orderrelay_fault_order( $request );
-	if ( ! $order_id || empty( $GLOBALS['orderrelay_hold'] ) ) {
+	if ( ! $order_id || 'hold' !== orderrelay_fault_answer() ) {
 		return $response;
 	}
 	ignore_user_abort( true );
