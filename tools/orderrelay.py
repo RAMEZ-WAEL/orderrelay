@@ -89,6 +89,9 @@ class Stack:
             return
         ports = []
         for port in PREFERRED_PORTS[self.mode]:
+            if self.mode == "test":
+                # The gateway takes its ports minutes from now. Copies started together must not choose the same ones.
+                port += int(self.project.split("-")[1], 16) % 500 * 2
             while not port_is_free(port) or port in ports:
                 port += 1
             ports.append(port)
@@ -432,12 +435,21 @@ def lint(args):
         raise Failure(f"Lint failed: {', '.join(failed)}")
 
 
+def live_commands(script):
+    """Names in the script's own `commands = {...}` table, read from its source."""
+    for node in ast.walk(ast.parse((ROOT / "tools/live" / script).read_text())):
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "commands":
+            return [key.value for key in node.value.keys]
+    raise Failure(f"{script} has no table of commands")
+
+
 class Checks:
     """Results of one run, by check."""
 
     def __init__(self, stack):
         self.stack = stack
         self.results = {}
+        self.started = set()  # (script, command)
 
     def record(self, check, evidence, passed, detail=""):
         self.results.setdefault(check, []).append({"evidence": evidence, "passed": bool(passed), "detail": detail})
@@ -445,6 +457,7 @@ class Checks:
 
     def live(self, *checks):
         """Run (check, evidence, script, arguments...) side by side and return each last line."""
+        self.started |= {tuple(command[:2]) for _, _, *command in checks}
         processes = [self.stack.start_process(
             "run", "--rm", "--no-deps", "-T", "runner", *command, output=subprocess.PIPE) for _, _, *command in checks]
         last_lines = []
@@ -453,28 +466,64 @@ class Checks:
             last_lines.append(output.splitlines()[-1].strip() if output else "")
             if process.returncode:
                 print(output[-3000:])
-            self.record(check, evidence, process.returncode == 0, last_lines[-1][:160])
+            # Every scenario ends by saying what it saw. Silence means that it did not run.
+            self.record(check, evidence, process.returncode == 0 and last_lines[-1], last_lines[-1][:240])
         return last_lines
+
+    def require_commands(self, *scripts):
+        """Every command the live scripts offer must have been started, so a new one cannot be forgotten here."""
+        missing = {(script, name) for script in scripts for name in live_commands(script)} - self.started
+        if missing:
+            raise Failure(f"Live scenarios that did not run: {sorted(' '.join(item) for item in missing)}")
 
     def failed(self):
         return sorted(check for check, items in self.results.items() if not all(item["passed"] for item in items))
 
 
 def break_things(checks):
-    """Kill the worker, break the store and deliver in parts, on the real systems (A07, A08)."""
+    """Kill the worker, break the store and its network, deliver in parts: all on the real systems (A03 to A08)."""
     stack = checks.stack
     say("Killing Odoo while it completes a store order")
-    [order] = checks.live(("A08", "live, update in progress", "failures.py", "death-start"))
+    [prepared] = checks.live(("A08", "live, update in progress", "failures.py", "death-start"))
+    order, product = (prepared.split() + ["", ""])[:2]
     stack.compose("kill", "--signal", "SIGKILL", "odoo", capture=True)
     code = stack.compose("ps", "--all", "--format", "{{.ExitCode}}", "odoo", capture=True).stdout.strip()
     checks.record("A08", "live, Odoo killed", code == "137", f"exit code {code}")
+    [unheard] = checks.live(("A03", "live, order sold while Odoo is dead", "notifications.py", "lost", product))
     stack.compose("up", "-d", "--wait", "odoo", capture=True)
+
     say("Waiting for the dead worker's real lease, and running the other failures meanwhile")
-    checks.live(("A08", "live, worker death", "failures.py", "death-finish", order),
-                ("A08", "live, lost answer", "failures.py", "lost-answer"),
-                ("A08", "live, store answers HTTP 503", "failures.py", "store-down"),
-                ("A07", "live, partial then full delivery", "fulfillment.py", "partial"),
-                ("A07", "live, cancelled in the store after import", "fulfillment.py", "cancelled"))
+    # None of these starts a store check, because a check looks at every order and would disturb the others.
+    *_, waiting = checks.live(
+        ("A08", "live, worker death", "failures.py", "death-finish", order),
+        ("A03", "live, late and out of order", "notifications.py", "late", unheard),
+        ("A08", "live, lost answer", "failures.py", "lost-answer"),
+        ("A08", "live, store answers HTTP 503", "failures.py", "store-down"),
+        ("A08", "live, retry limit", "failures.py", "retry-limit"),
+        ("A08", "live, refused update", "failures.py", "refused"),
+        ("A08", "live, connection dropped", "failures.py", "dropped"),
+        ("A08", "live, wrong answers to an import", "failures.py", "unexpected-import"),
+        ("A08", "live, wrong answers to an update", "failures.py", "unexpected-update"),
+        ("A07", "live, partial then full delivery", "fulfillment.py", "partial"),
+        ("A07", "live, cancelled in the store after import", "fulfillment.py", "cancelled"),
+        ("A07", "live, returned before the update", "fulfillment.py", "returned"),
+        ("A07", "live, two independent problems", "fulfillment.py", "independent"),
+        ("A07", "live, partial refund after import", "fulfillment.py", "refunded"),
+        ("A06", "live, approval of an outdated preview", "checks.py", "stale"),
+        ("A05", "live, order to ship during a store outage", "notifications.py", "outage-import"))
+
+    say("Taking the store's API down while its background queue keeps sending notifications")
+    stack.compose("pause", "store-scheduler", capture=True)
+    try:
+        [new] = checks.live(("A05", "live, order nobody can read", "notifications.py", "outage-order", waiting))
+        stack.compose("stop", "store", capture=True)
+    finally:
+        stack.compose("unpause", "store-scheduler", capture=True)
+    checks.live(("A05", "live, store unreachable", "notifications.py", "outage-wait", waiting, new))
+    stack.compose("up", "-d", "--wait", "store", capture=True)
+    say("Store back; everything at once for eight more orders")
+    checks.live(("A05", "live recovery after the store outage", "notifications.py", "outage-finish", waiting, new),
+                ("A04", "live, simultaneous notifications, approvals and check", "notifications.py", "burst"))
 
 
 def failures(args):
@@ -483,6 +532,8 @@ def failures(args):
     stack.require_running()
     checks = Checks(stack)
     break_things(checks)
+    # `verify` runs these scripts completely; here only the failure scenarios are due.
+    checks.require_commands("failures.py", "fulfillment.py", "notifications.py")
     if checks.failed():
         raise Failure(f"failed: {checks.failed()}")
     say("All failure scenarios passed")
@@ -531,6 +582,7 @@ def verify(args):
         stack.bring_up()
         stack.live("blocked.py")
         [after] = live(("A01", "state after", "checks.py", "state"))
+        checks.require_commands("checks.py", "failures.py", "fulfillment.py", "notifications.py")
         record("A01", "bindings, subscriptions and seeds unchanged", before == after and
                json.loads(after)["topics"] == ["order.created", "order.updated"])
 
