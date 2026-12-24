@@ -81,6 +81,9 @@ services:
       MARIADB_USER: wordpress
       MARIADB_PASSWORD: ${STORE_DB_PASSWORD}
       MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    # A synthetic store: a power cut may cost it the last second. Flushing less often keeps it responsive on
+    # busy disks. Odoo's PostgreSQL keeps its full durability.
+    command: [--innodb-flush-log-at-trx-commit=2, --sync-binlog=0]
     volumes: [store-db:/var/lib/mysql]
     networks: [private]
     mem_limit: 512m

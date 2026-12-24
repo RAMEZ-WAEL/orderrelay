@@ -24,6 +24,10 @@ WOOCOMMERCE = (
     "https://downloads.wordpress.org/plugin/woocommerce.11.4.1.zip",
     "6070f03b539574e8f74e1fecbe46f310f8319bdc5b75e67f2c080c1f0834b478",
 )
+# Linters
+RUFF = "ghcr.io/astral-sh/ruff:0.17.8@sha256:49a800f3cfca89f992186078528dc5b8d331c25256b215b598dabcaa982f98fb"
+NODE = "node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914"
+ACTIONLINT = "rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
 # Test classes that run side by side, each group in its own copy of one freshly installed database.
 SHARDS = (
     ("TestServices", "TestImport", "TestWebhook"),
@@ -195,7 +199,7 @@ class Stack:
         return subprocess.Popen(
             ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
              "-f", str(self.compose_file), *args], env=env, stdin=subprocess.DEVNULL, stdout=output,
-            stderr=subprocess.STDOUT if output else None)
+            stderr=subprocess.STDOUT if output else None, text=True)
 
     def odoo_module_installed(self):
         sql = "SELECT 1 FROM ir_module_module WHERE name='order_relay' AND state='installed'"
@@ -403,15 +407,15 @@ def lint(args):
     php = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "deploy/store").rglob("*.php"))]
     scripts = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "addons").rglob("*.js"))]
     checks = {
-        "ruff": [*mount, "ghcr.io/astral-sh/ruff:0.17.8", "check", "--no-cache", "."],
+        "ruff": [*mount, RUFF, "check", "--no-cache", "."],
         "php": [*mount, "--entrypoint", "sh", "wordpress:cli-2.12.0-php8.4", "-c",
                 " && ".join(f"php -l {p}" for p in php)],
-        "javascript": [*mount, "--entrypoint", "sh", "node:22-alpine", "-c", " && ".join(
+        "javascript": [*mount, "--entrypoint", "sh", NODE, "-c", " && ".join(
             f"node --input-type=module --check < {p}" for p in scripts)],
         "xml": [*mount, "--entrypoint", "python3", odoo_image(), "-c",
                 "import pathlib; from lxml import etree; files = list(pathlib.Path('addons').rglob('*.xml')); "
                 "[etree.parse(str(f)) for f in files]; print(len(files), 'XML files parse')"],
-        "workflow": [*mount, "rhysd/actionlint:1.7.7"],
+        "workflow": [*mount, ACTIONLINT],
     }
     running = {name: subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                for name, command in checks.items()}
@@ -435,13 +439,18 @@ def verify(args):
         results.setdefault(check, []).append({"evidence": evidence, "passed": bool(passed), "detail": detail})
         print(f"  {'PASS' if passed else 'FAIL'}  {check}  {evidence}{': ' + detail if detail else ''}", flush=True)
 
-    def live(check, evidence, script, *arguments):
-        result = stack.compose("run", "--rm", "--no-deps", "-T", "runner", script, *arguments, capture=True, check=False)
-        lines = result.stdout.strip().splitlines()
-        if result.returncode:
-            print(result.stdout[-1500:], result.stderr[-1500:])
-        record(check, evidence, result.returncode == 0, lines[-1].strip() if lines else "")
-        return lines[-1] if lines else ""
+    def live(*checks):
+        """Run (check, evidence, script, arguments...) side by side and return each last line."""
+        processes = [stack.start_process("run", "--rm", "--no-deps", "-T", "runner", *command, output=subprocess.PIPE)
+                     for _, _, *command in checks]
+        last_lines = []
+        for (check, evidence, *_), process in zip(checks, processes, strict=True):
+            output = process.communicate()[0].strip()
+            last_lines.append(output.splitlines()[-1].strip() if output else "")
+            if process.returncode:
+                print(output[-3000:])
+            record(check, evidence, process.returncode == 0, last_lines[-1][:160])
+        return last_lines
 
     say("Removing the previous test stack, then installing from nothing")
     stack.destroy()
@@ -455,7 +464,7 @@ def verify(args):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         output = unit.communicate()[0]
         print(output)
-        ran = re.search(r"(\d+) tests ran", output)
+        ran = re.search(r"^\[.*\] (\d+) tests ran$", output, re.M)  # the total, not one group
         discovered = sum(discover_tests().values())
         unit_ok = unit.returncode == 0 and ran and int(ran[1]) == discovered
         for check in ("A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"):
@@ -464,21 +473,21 @@ def verify(args):
         record("Workload", "simulator, not live throughput", unit_ok and workload, workload[0] if workload else "")
 
         say("Live scenarios against the real store")
-        live("A02", "one real order end to end", "first_order.py")
-        live("A03", "ten notifications and a late replay", "replay.py")
-        live("A10", "live boundaries", "checks.py", "boundaries")
-        live("A09", "live paging", "checks.py", "paging")
+        live(("A02", "one real order end to end", "first_order.py"),
+             ("A03", "live, ten notifications and a late replay", "replay.py"),
+             ("A10", "live boundaries", "checks.py", "boundaries"))
+        live(("A09", "live paging", "checks.py", "paging"))  # alone: it changes the page size and the checkpoint
         say("Taking Odoo down while the store keeps selling")
         stack.compose("stop", "odoo", capture=True)
-        order = live("A05", "order placed during an outage", "checks.py", "outage-order")
+        [order] = live(("A05", "order placed during an outage", "checks.py", "outage-order"))
         stack.compose("up", "-d", "--wait", "odoo", capture=True)
-        live("A05", "live recovery after the outage", "checks.py", "outage-recover", order.strip())
+        live(("A05", "live recovery after the outage", "checks.py", "outage-recover", order))
 
         say("Updating the module and bootstrapping a second time")
-        before = live("A01", "state before", "checks.py", "state")
+        [before] = live(("A01", "state before", "checks.py", "state"))
         stack.bring_up()
         stack.live("blocked.py")
-        after = live("A01", "state after", "checks.py", "state")
+        [after] = live(("A01", "state after", "checks.py", "state"))
         record("A01", "bindings, subscriptions and seeds unchanged", before == after and
                json.loads(after)["topics"] == ["order.created", "order.updated"])
 

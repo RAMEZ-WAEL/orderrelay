@@ -55,7 +55,7 @@ class Store:
         self.http.verify = CA
 
     def call(self, method, path, **kwargs):
-        response = self.http.request(method, f"{STORE}{path}", timeout=30, **kwargs)
+        response = self.http.request(method, f"{STORE}{path}", timeout=90, **kwargs)
         if not response.ok:
             raise Divergence(f"store {method} {path}: HTTP {response.status_code} {response.text[:300]}")
         return response.json()

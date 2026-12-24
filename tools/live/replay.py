@@ -165,8 +165,8 @@ def main():
     for label, count in summary["notifications"].items():
         print(f"  {count:>3}  {label}")
     print(f"  {len(events):>3}  recorded in Odoo, outcomes: {outcomes}")
-    print(f"\nOK: store order #{order['number']} is {binding['sale_order_id'][1]}, delivered once and completed in the store")
-    print(f"Inspect: {ODOO_URL}/odoo/action-order_relay.relay_order_action/{binding['id']}")
+    print(f"\nInspect: {ODOO_URL}/odoo/action-order_relay.relay_order_action/{binding['id']}")
+    print(f"OK: store order #{order['number']} is {binding['sale_order_id'][1]}, delivered once and completed in the store")
 
 
 if __name__ == "__main__":

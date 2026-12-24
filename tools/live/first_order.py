@@ -29,6 +29,8 @@ def main():
     save_evidence("first_order", {"store_order": placed["id"], "sale": sale, "pickings": pickings, "moves": moves,
                                   "notifications": [{k: d[k] for k in ("sent_at", "status")} for d in natural]})
     print(f"Open it: {ODOO_URL}/odoo/action-order_relay.relay_order_action/{order['id']}")
+    print(f"Store order #{placed['number']} is {sale['name']} with {pickings[0]['name']}, "
+          f"{sale['currency_id'][1]} {sale['amount_total']:.2f}")
 
 
 if __name__ == "__main__":

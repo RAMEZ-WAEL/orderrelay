@@ -1,5 +1,3 @@
-import os
-
 import pytest
 from playwright.sync_api import expect
 
@@ -24,11 +22,14 @@ def open_order(page, order):
     return detail
 
 
-def test_operator_recovers_a_missed_order(sign_in, store, operator_api, new_product, shot):
+def test_operator_recovers_a_missed_order(sign_in, store_admin, store, operator_api, new_product, shot):
     """A05 and A11, live: dropped notification, scan, preview, approval, native records, store result."""
     product = new_product("Grid Notebook")
     order = store.order([(product["external"], 2)], meta_data=[{"key": "_orderrelay_drop_notification", "value": "yes"}])
     assert binding(operator_api, order) is None
+    store_admin.goto(f"{STORE_URL}/wp-admin/admin.php?page=wc-orders&action=edit&id={order['id']}")
+    expect(store_admin.locator("#order_status")).to_have_value("wc-processing")
+    shot(store_admin, "source-order")
 
     page = sign_in("operator")
     page.goto(SCREEN)
@@ -72,15 +73,9 @@ def test_operator_recovers_a_missed_order(sign_in, store, operator_api, new_prod
     shot(warehouse, "odoo-transfer")
     wait_for("the store order to be completed", lambda: store.call("GET", f"/orders/{order['id']}")["status"] == "completed")
 
-    admin = page.context.browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
-    admin.goto(f"{STORE_URL}/wp-login.php")
-    admin.locator("#user_login").fill("store-admin")
-    admin.locator("#user_pass").fill(os.environ["STORE_ADMIN_PASSWORD"])
-    admin.locator("#wp-submit").click()
-    admin.goto(f"{STORE_URL}/wp-admin/admin.php?page=wc-orders&action=edit&id={order['id']}")
-    expect(admin.locator("#order_status")).to_have_value("wc-completed")
-    shot(admin, "store-completed")
-    admin.context.close()
+    store_admin.reload()
+    expect(store_admin.locator("#order_status")).to_have_value("wc-completed")
+    shot(store_admin, "store-completed")
 
 
 def test_supervisor_maps_what_the_operator_could_not(sign_in, store, operator_api, new_product, shot):

@@ -58,6 +58,7 @@ def boundaries():
         print(f"  {'client without the project CA':<42} refused by TLS")
     else:
         expect(False, "TLS verification accepted an unknown CA")
+    print(f"  {len(results) + 1} boundaries held")
     save_evidence("boundaries", {name: actual for name, (actual, _) in results.items()})
 
 

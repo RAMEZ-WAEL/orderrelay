@@ -49,6 +49,20 @@ def sign_in(browser):
     assert not problems, f"unexplained browser errors: {problems}"
 
 
+@pytest.fixture
+def store_admin(browser):
+    """A page signed in to the store's own administration."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    page.goto(f"{STORE_URL}/wp-login.php")
+    page.locator("#user_login").fill("store-admin")
+    page.locator("#user_pass").fill(os.environ["STORE_ADMIN_PASSWORD"])
+    page.locator("#wp-submit").click()
+    page.wait_for_url("**/wp-admin/**")
+    yield page
+    context.close()
+
+
 @pytest.fixture(scope="session")
 def store():
     return Store()
