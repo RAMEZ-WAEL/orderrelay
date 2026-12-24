@@ -135,6 +135,24 @@ def test_users_without_a_role_have_no_way_in(sign_in):
         Odoo("warehouse")("relay.order", "get_workspace")
 
 
+def test_native_screens_open_for_each_role(sign_in):
+    """Lists and forms read related records, so they are opened with few rights as well as many."""
+    screens = {
+        "viewer": ("relay_order_action", "relay_event_action", "relay_scan_action"),
+        "supervisor": ("relay_order_action", "relay_store_action", "relay_product_map_action", "relay_customer_map_action"),
+    }
+    for login, actions in screens.items():
+        page = sign_in(login)
+        for action in actions:
+            page.goto(f"{ODOO_URL}/odoo/action-order_relay.{action}")
+            row = page.locator(".o_data_row").first
+            expect(row).to_be_visible()
+            if action in ("relay_order_action", "relay_store_action"):
+                row.locator(".o_data_cell").first.click()
+                expect(page.locator(".o_form_view")).to_be_visible()
+            expect(page.locator(".o_error_dialog")).to_have_count(0)
+
+
 def test_counters_match_the_lists_they_open(sign_in):
     page = sign_in("operator")
     for label in ("Needs review", "In fulfillment", "Completed"):

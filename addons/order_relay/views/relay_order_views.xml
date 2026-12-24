@@ -47,7 +47,7 @@
             <form create="0" edit="0" delete="0">
                 <header><field name="state" widget="statusbar" statusbar_visible="new,open,delivered,completed"/></header>
                 <div class="alert alert-warning mb-0" role="status" invisible="not issue_code">
-                    <strong><field name="issue_code" nolabel="1" class="d-inline"/>.</strong>
+                    <strong class="me-1"><field name="issue_code" nolabel="1" class="d-inline"/>.</strong>
                     <field name="issue_detail" nolabel="1" class="d-inline"/><br/>
                     <field name="next_action" nolabel="1" class="d-inline"/>
                 </div>
