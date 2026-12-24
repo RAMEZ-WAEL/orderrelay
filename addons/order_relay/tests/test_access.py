@@ -5,7 +5,7 @@ from odoo.tools import mute_logger
 
 from .common import RelayCase
 
-RELAY_MODELS = ["store", "product.map", "customer.map", "order", "order.line", "event", "outbound", "scan", "preview", "log"]
+RELAY_MODELS = ["store", "product.map", "customer.map", "order", "order.line", "issue", "event", "outbound", "scan", "preview", "log"]
 
 
 @tagged("post_install", "-at_install", "order_relay")

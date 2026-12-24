@@ -96,6 +96,12 @@ class RelayEvent(models.Model):
             "internal_error" if unexpected else "store_unreachable",
             f"Gave up after {max(self.mapped('attempts'))} attempts: {message}")
 
+    @api.model
+    def _settle_failed(self, order):
+        """The store could be read again, so notifications that had given up on it need no attention any more."""
+        self.search([("order_id", "=", order.id), ("state", "=", "failed")]).write({
+            "state": "done", "message": "Gave up at first; settled by a later read of the store"})
+
     @api.autovacuum
     def _gc_events(self):
         """Processed notifications are operational noise after a while; orders and history stay."""

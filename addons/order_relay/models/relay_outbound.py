@@ -3,6 +3,7 @@ from odoo.tools import SQL
 
 from ..services import snapshot as snap
 from ..services.woo_client import OrderNotFound, StoreRejected
+from .relay_issue import SOURCE_ISSUES
 
 
 class RelayOutbound(models.Model):
@@ -89,7 +90,7 @@ class RelayOutbound(models.Model):
         self.write({
             "state": "done", "message": message, "last_error": False, "verified_at": fields.Datetime.now()})
         order._observe(source)
-        order._clear_issue()
+        order._report(SOURCE_ISSUES | {"outbound_failed"})
         order.state = "completed"
         order._log(message, "success")
 

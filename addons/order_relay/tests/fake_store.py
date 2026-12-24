@@ -5,6 +5,7 @@ keeps rare failures (a timeout after the write landed, HTTP 503 on page two) exa
 behaviour is covered separately by tools/live against the real store.
 """
 import copy
+import io
 import json
 from collections import Counter
 from datetime import datetime, timedelta
@@ -57,7 +58,7 @@ class FakeStore:
         self.change(order_id, total=f"{sum(float(i['total']) for i in order['line_items']):.2f}")
 
     def fail(self, *outcomes, method=None):
-        """Fail the next matching requests, one outcome each: an HTTP status, an exception or "after"."""
+        """Fail the next matching requests, one outcome each: an HTTP status, an exception, raw bytes or "after"."""
         self.failures += [(method, outcome) for outcome in outcomes]
 
     # -- requests.Session interface -------------------------------------------------------------
@@ -66,15 +67,17 @@ class FakeStore:
     def close(self):
         pass
 
-    def request(self, method, url, params=None, json=None, auth=None, verify=None, timeout=None, allow_redirects=None):
+    def request(self, method, url, params=None, json=None, auth=None, verify=None, timeout=None, allow_redirects=None, stream=None):
         assert url.startswith("https://store.test/wp-json/wc/v3/orders"), url
-        assert auth == ("ck_test", "cs_test") and verify and timeout and allow_redirects is False
+        assert auth == ("ck_test", "cs_test") and verify and timeout and allow_redirects is False and stream
         self.calls[method] += 1
         outcome = None
         if self.failures and self.failures[0][0] in (None, method):
             outcome = self.failures.pop(0)[1]
         if isinstance(outcome, int):
             return self._response(outcome, {"code": "error", "secret": "must not surface"})
+        if isinstance(outcome, bytes):
+            return self._response(200, outcome)
         if isinstance(outcome, Exception):
             raise outcome
         order_id = url.partition("/orders/")[2]
@@ -106,5 +109,5 @@ class FakeStore:
     def _response(status, data):
         response = requests.Response()
         response.status_code = status
-        response._content = json.dumps(data).encode()
+        response.raw = io.BytesIO(data if isinstance(data, bytes) else json.dumps(data).encode())
         return response

@@ -26,6 +26,11 @@
         <field name="model_id" ref="model_relay_order_line"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="rule_relay_issue_company" model="ir.rule">
+        <field name="name">OrderRelay open problem: allowed companies</field>
+        <field name="model_id" ref="model_relay_issue"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
     <record id="rule_relay_event_company" model="ir.rule">
         <field name="name">OrderRelay event: allowed companies</field>
         <field name="model_id" ref="model_relay_event"/>

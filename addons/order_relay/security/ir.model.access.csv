@@ -16,6 +16,9 @@ access_relay_order_admin,relay.order admin,model_relay_order,base.group_system,1
 access_relay_order_line_viewer,relay.order.line viewer,model_relay_order_line,group_viewer,1,0,0,0
 access_relay_order_line_integration,relay.order.line integration,model_relay_order_line,group_integration,1,1,1,1
 access_relay_order_line_admin,relay.order.line admin,model_relay_order_line,base.group_system,1,0,0,0
+access_relay_issue_viewer,relay.issue viewer,model_relay_issue,group_viewer,1,0,0,0
+access_relay_issue_integration,relay.issue integration,model_relay_issue,group_integration,1,1,1,1
+access_relay_issue_admin,relay.issue admin,model_relay_issue,base.group_system,1,0,0,0
 access_relay_event_viewer,relay.event viewer,model_relay_event,group_viewer,1,0,0,0
 access_relay_event_integration,relay.event integration,model_relay_event,group_integration,1,1,1,0
 access_relay_event_admin,relay.event admin,model_relay_event,base.group_system,1,0,0,0

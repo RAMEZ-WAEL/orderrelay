@@ -1,6 +1,9 @@
+from unittest.mock import patch
+
 import requests
 from odoo.tests import tagged
 
+from ..services import woo_client
 from .common import RelayCase
 
 
@@ -78,6 +81,18 @@ class TestOutbound(RelayCase):
         self.assertEqual(job.attempts, 2)
         self.assertGreater(job.next_attempt_at, first_due)
         self.assertNotIn("cs_test", job.last_error)
+        self.assertEqual(self.retry(order).state, "done")
+
+    def test_unusable_answers_are_retried_and_oversized_ones_are_not_read(self):
+        order = self.delivered()
+        self.shop.fail(b"<html>Maintenance</html>", method="GET")
+        job = self.update(order)
+        self.assertEqual((job.state, self.shop.calls["PUT"]), ("pending", 0))
+        self.assertIn("other than JSON", job.last_error)
+        with patch.object(woo_client, "MAX_RESPONSE_BYTES", 10):
+            self.assertIn("too large", self.retry(order).last_error)
+        with patch.object(woo_client, "ANSWER_DEADLINE", -1):
+            self.assertIn("No answer", self.retry(order).last_error)
         self.assertEqual(self.retry(order).state, "done")
 
     def test_retry_limit_ends_in_review_and_can_be_resumed(self):

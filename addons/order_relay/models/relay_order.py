@@ -8,59 +8,9 @@ from odoo.tools import SQL, float_compare
 
 from ..services import snapshot as snap
 from ..services.woo_client import OrderNotFound, StoreUnavailable
+from .relay_issue import ALL_ISSUES, ISSUES, MAPPING_ISSUES, SOURCE_ISSUES
 
 CLOSED_STATUSES = {"cancelled", "refunded", "failed", "trash"}
-
-ISSUES = [
-    ("missing", "Missing in Odoo"),
-    ("product_unmapped", "Product not mapped"),
-    ("product_unusable", "Product cannot be fulfilled"),
-    ("customer_unmapped", "Customer not mapped"),
-    ("currency_unsupported", "Currency not supported"),
-    ("amounts_unsupported", "Charges not supported"),
-    ("total_mismatch", "Totals do not agree"),
-    ("quantity_unsupported", "Quantity not supported"),
-    ("insufficient_stock", "Not enough stock"),
-    ("existing_sale", "Possible existing sale"),
-    ("odoo_refused", "Refused by Odoo"),
-    ("source_missing", "Not found in the store"),
-    ("source_invalid", "Unreadable store order"),
-    ("source_changed", "Changed in the store"),
-    ("status_conflict", "Store status conflict"),
-    ("completed_early", "Completed before delivery"),
-    ("delivery_mismatch", "Delivery does not match"),
-    ("store_unreachable", "Store could not be read"),
-    ("outbound_failed", "Store not updated"),
-    ("internal_error", "Processing error"),
-]
-
-NEXT_ACTIONS = {
-    "missing": "Preview the import, then approve it.",
-    "product_unmapped": "Map the store product to an Odoo product, then preview again.",
-    "product_unusable": "Fix the Odoo product or its mapping, then preview again.",
-    "customer_unmapped": "Map the store customer to an Odoo contact, then preview again.",
-    "currency_unsupported": "Handle this order outside the connector; the store currency is fixed.",
-    "amounts_unsupported": "Remove the charge in the store or handle this order manually.",
-    "total_mismatch": "Correct the order in the store, then preview again.",
-    "quantity_unsupported": "Correct the quantity in the store, then preview again.",
-    "insufficient_stock": "Receive stock, then preview again.",
-    "existing_sale": "Compare the existing sale and link it if it is the same order.",
-    "odoo_refused": "Fix the cause shown, then preview again.",
-    "source_missing": "Check whether the order was deleted in the store.",
-    "source_invalid": "Inspect the order in the store.",
-    "source_changed": "Bring the Odoo sale in line with the store order, then check again.",
-    "status_conflict": "Decide with the customer, update the sale or the store, then check again.",
-    "completed_early": "Deliver the goods in Odoo or reopen the order in the store, then check again.",
-    "delivery_mismatch": "Correct the transfer or the sale in Odoo, then check again.",
-    "store_unreachable": "Check the store connection, then check again.",
-    "outbound_failed": "Check the store order, then retry the store update.",
-    "internal_error": "Read the server log, then check again.",
-}
-# Issues that describe the store side and disappear once both sides agree again.
-SOURCE_ISSUES = {
-    "source_missing", "source_invalid", "source_changed", "status_conflict", "completed_early",
-    "store_unreachable", "internal_error",
-}
 
 
 @dataclass
@@ -116,9 +66,11 @@ class RelayOrder(models.Model):
     last_checked_at = fields.Datetime(readonly=True)
     line_ids = fields.One2many("relay.order.line", "order_id", readonly=True)
 
-    issue_code = fields.Selection(ISSUES, readonly=True, string="Reason")
-    issue_detail = fields.Char(readonly=True, string="Explanation")
-    issue_since = fields.Datetime(readonly=True, string="Waiting since")
+    issue_ids = fields.One2many("relay.issue", "order_id", readonly=True, string="Open problems")
+    # The problem to solve first, stored for the queue's filters and index.
+    issue_code = fields.Selection(ISSUES, compute="_compute_issue", store=True, string="Reason")
+    issue_detail = fields.Char(compute="_compute_issue", store=True, string="Explanation")
+    issue_since = fields.Datetime(compute="_compute_issue", store=True, string="Waiting since")
     next_action = fields.Char(compute="_compute_next_action")
     fix_requested_by = fields.Many2one("res.users", readonly=True, ondelete="restrict")
     fix_note = fields.Char(readonly=True)
@@ -145,10 +97,17 @@ class RelayOrder(models.Model):
         for order in self:
             order.display_name = f"{order.store_id.name} #{order.number or order.external_id}"
 
+    @api.depends("issue_ids.code", "issue_ids.detail", "issue_ids.since")
+    def _compute_issue(self):
+        for order in self:
+            first = order.issue_ids._by_priority()[:1]
+            order.issue_code, order.issue_detail = first.code, first.detail
+            order.issue_since = min(order.issue_ids.mapped("since"), default=False)
+
     @api.depends("issue_code")
     def _compute_next_action(self):
         for order in self:
-            order.next_action = NEXT_ACTIONS.get(order.issue_code, "")
+            order.next_action = order.issue_ids._by_priority()[:1].next_action
 
     @api.depends("sale_order_id")
     def _compute_picking_ids(self):
@@ -205,12 +164,14 @@ class RelayOrder(models.Model):
         source = order._read_source()
         if source is None:
             return "review", order.issue_detail
+        reopened = source.status == "processing" and order.source_status in CLOSED_STATUSES
         order._observe(source)
+        if order.state == "closed" and source.fingerprint == order.fingerprint and not reopened and (
+                order.sale_order_id or order.closed_by_id):
+            return "no_change", f"Closed by {order.closed_by_id.name}" if order.closed_by_id else "Already closed"
         if order.sale_order_id:
             return order._compare_with_sale(source)
         if order.closed_by_id:
-            if source.fingerprint == order.fingerprint:
-                return "no_change", f"Closed by {order.closed_by_id.name}"
             trigger = "check"  # a person decided about this order, so a person must decide again
         assessment = order._assess(source)
         if assessment.decision == "import":
@@ -223,7 +184,7 @@ class RelayOrder(models.Model):
                 "The earlier problem is solved; the order is ready to import"
                 if order.issue_code not in (False, "missing")
                 else "The store has this order, but no notification led to a sale")
-            return order._raise_issue("missing", detail)
+            return order._report(ALL_ISSUES, [("missing", detail)])
         return order._settle_without_sale(source, assessment)
 
     def _read_source(self):
@@ -247,6 +208,7 @@ class RelayOrder(models.Model):
 
     def _observe(self, source):
         """Record what the store says now. Touches no sale and no stock."""
+        self.env["relay.event"]._settle_failed(self)
         self.write({
             "number": source.number,
             "source_status": source.status,
@@ -364,8 +326,8 @@ class RelayOrder(models.Model):
 
     def _settle_without_sale(self, source, assessment):
         if assessment.decision == "review":
-            return self._raise_issue(assessment.problems[0][0], "; ".join(text for _, text in assessment.problems))
-        self._clear_issue()
+            return self._report(ALL_ISSUES, assessment.problems)
+        self._report(ALL_ISSUES)
         if assessment.decision == "close":
             if self.state != "closed":
                 self.write({"state": "closed", "fingerprint": source.fingerprint})
@@ -396,10 +358,10 @@ class RelayOrder(models.Model):
                 if problems := self._verify_import(sale, source):
                     raise _NeedsReview(problems)
         except _NeedsReview as review:
-            return self._raise_issue(review.problems[0][0], "; ".join(text for _, text in review.problems))
+            return self._report(ALL_ISSUES, review.problems)
         except UserError as error:
-            return self._raise_issue("odoo_refused", " ".join(str(error).split())[:300])
-        self._clear_issue()
+            return self._report(ALL_ISSUES, [("odoo_refused", " ".join(str(error).split())[:300])])
+        self._report(ALL_ISSUES)
         self.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint})
         message = f"Imported as {sale.name} with transfer {', '.join(sale.picking_ids.mapped('name'))}"
         self._log(message, "success")
@@ -473,35 +435,48 @@ class RelayOrder(models.Model):
     def _compare_with_sale(self, source):
         """The sale exists, so nothing here creates, edits or cancels it. Differences go to a person."""
         sale = self.sale_order_id
-        if source.fingerprint != self.fingerprint:
-            if not self._sale_matches(sale):
-                return self._raise_issue("source_changed", f"The store order no longer matches {sale.name}")
-            self.fingerprint = source.fingerprint
-            self._log(f"{sale.name} matches the changed store order")
+        delivered = sum(self._delivery()[0].values())
         if source.status in CLOSED_STATUSES:
-            if self.state == "closed":
-                return "no_change", "Already closed"
-            if sale.state == "cancel":
-                self._clear_issue()
-                self.state = "closed"
+            if sale.state == "cancel" and not delivered:
+                self._report(ALL_ISSUES)
+                self.write({"state": "closed", "fingerprint": source.fingerprint})
                 self._log(f"Closed: cancelled in Odoo and {source.status} in the store", "success")
                 return "closed", "Cancelled on both sides"
-            return self._raise_issue("status_conflict", f"The store order is {source.status}, but {sale.name} is still active")
-        if self.state == "closed":
-            return "no_change", f"Closed by {self.closed_by_id.name}"
-        if source.status == "completed":
-            if self.state == "open":
-                return self._raise_issue("completed_early", f"The store order is completed, but {sale.name} is not fully delivered")
-        elif source.status != "processing":
-            return self._raise_issue("status_conflict", f"The store order went back to {source.status} after {sale.name} was confirmed")
-        elif self.state == "completed":
-            return self._raise_issue("status_conflict", "The store order was reopened after it had been completed")
-        self._clear_issue(SOURCE_ISSUES)
-        stopped = self.outbound_ids.filtered(lambda update: update.state == "failed")
-        if self.state == "delivered" and stopped and not self.issue_code:
-            # The problem that is now solved had replaced this one, which still needs a person.
-            return self._raise_issue("outbound_failed", stopped.last_error)
+            problems = [("status_conflict", f"The store order is {source.status}, but " + (
+                f"{delivered:g} unit(s) of {sale.name} were delivered" if delivered else f"{sale.name} is still active"))]
+        else:
+            problems = self._status_problems(source, sale) + self._content_problems(source, sale)
+        self._report(SOURCE_ISSUES, problems)
+        if self.issue_code:
+            return "review", self.issue_detail
         return "no_change", f"Already linked to {sale.name}"
+
+    def _status_problems(self, source, sale):
+        if sale.state == "cancel":
+            return [("status_conflict", f"The store order is {source.status}, but {sale.name} is cancelled in Odoo")]
+        if source.status == "completed":
+            if self.state in ("delivered", "completed"):
+                return []
+            return [("completed_early", f"The store order is completed, but {sale.name} is not fully delivered")]
+        if source.status != "processing":
+            return [("status_conflict", f"The store order went back to {source.status} after {sale.name} was confirmed")]
+        if self.state == "completed":
+            return [("status_conflict", "The store order was reopened after it had been completed")]
+        if self.state == "closed":
+            return [("status_conflict", "The store order changed after it was closed in Odoo")]
+        return []
+
+    def _content_problems(self, source, sale):
+        """Accept new content only if the sale already asks for the same and nothing was charged or refunded."""
+        if source.fingerprint == self.fingerprint:
+            return []
+        problems = self._unsupported_amounts(source)
+        if not self._sale_matches(sale):
+            problems.append(("source_changed", f"The store order no longer matches {sale.name}"))
+        if not problems:
+            self.fingerprint = source.fingerprint
+            self._log(f"{sale.name} matches the changed store order")
+        return problems
 
     # -- Fulfillment (called from native transfers) ---------------------------------------------
     @api.model
@@ -527,7 +502,7 @@ class RelayOrder(models.Model):
             return
         delivered, open_transfers = self._delivery()
         if delivered == self._source_by_product():
-            self._clear_issue({"delivery_mismatch"})
+            self._report({"delivery_mismatch"})
             if self.state == "open":
                 self.state = "delivered"
                 self._log(f"{self.sale_order_id.name} is fully delivered; the store update is queued", "success")
@@ -536,31 +511,47 @@ class RelayOrder(models.Model):
         count, wanted = sum(delivered.values()), sum(line.quantity for line in self.line_ids)
         if self.state == "delivered":
             self.state = "open"
-        if open_transfers and self.state == "open":
+        if open_transfers:
+            self._report({"delivery_mismatch"})
             self._log(f"{count:g} of {wanted:g} units delivered; {', '.join(open_transfers.mapped('name'))} is still open")
             return
         self._raise_issue(
             "delivery_mismatch", f"Odoo delivered {count:g} units, the store order asks for {wanted:g}, and no transfer is open")
 
     # -- Issues and history ---------------------------------------------------------------------
-    def _raise_issue(self, code, detail):
-        detail = detail[:500]
-        if (self.issue_code, self.issue_detail) != (code, detail):
-            values = {"issue_code": code, "issue_detail": detail}
-            if self.state == "closed":
-                values.update(state="open" if self.sale_order_id else "new", closed_by_id=False)
-            if self.issue_code != code:
-                values.update(issue_since=fields.Datetime.now(), fix_requested_by=False, fix_note=False)
-            self.write(values)
-            self._log(detail, "warning")
-        return "review", detail
+    def _report(self, scope, problems=()):
+        """Make the open problems within ``scope`` exactly ``problems`` [(code, sentence)].
 
-    def _clear_issue(self, only=None):
-        if self.issue_code and (only is None or self.issue_code in only):
+        ``scope`` names what the caller was able to check. Problems outside it stay open, because the caller
+        cannot know whether they are solved.
+        """
+        found = defaultdict(list)
+        for code, sentence in problems:
+            found[code].append(sentence)
+        if unexpected := found.keys() - scope:
+            raise ValueError(f"Reported outside its scope: {unexpected}")
+        known = {issue.code: issue for issue in self.issue_ids if issue.code in scope}
+        self.env["relay.issue"].browse(issue.id for code, issue in known.items() if code not in found).unlink()
+        if found and self.state == "closed":
+            finished = any(update.state == "done" for update in self.outbound_ids)
             self.write({
-                "issue_code": False, "issue_detail": False, "issue_since": False,
-                "fix_requested_by": False, "fix_note": False,
-            })
+                "state": "completed" if finished else "open" if self.sale_order_id else "new", "closed_by_id": False})
+        for code, sentences in found.items():
+            detail = "; ".join(sentences)[:500]
+            if code not in known:
+                known[code] = self.env["relay.issue"].create({"order_id": self.id, "code": code, "detail": detail})
+            elif known[code].detail != detail:
+                known[code].detail = detail
+            else:
+                continue
+            self._log(detail, "warning")
+        if self.fix_requested_by and not MAPPING_ISSUES & set(self.issue_ids.mapped("code")):
+            self.write({"fix_requested_by": False, "fix_note": False})
+        return ("review" if found else "no_change"), self.issue_detail or ""
+
+    def _raise_issue(self, code, detail):
+        """Open or refresh one problem and leave all others as they are."""
+        return self._report({code}, [(code, detail)])
 
     def _log(self, message, kind="info"):
         self.env["relay.log"].create({

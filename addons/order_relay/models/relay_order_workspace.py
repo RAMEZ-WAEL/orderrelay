@@ -4,12 +4,11 @@ from odoo.fields import Domain
 
 from ..services.snapshot import digest
 from ..services.woo_client import StoreError
-from .relay_order import ISSUES
+from .relay_issue import ALL_ISSUES, ISSUES, MAPPING_ISSUES, PRIORITY
 from .relay_store import GROUP_OPERATOR, GROUP_SUPERVISOR, authorize
 
 QUEUE_LIMIT = 40
 TIMELINE_LIMIT = 60
-MAPPING_ISSUES = {"product_unmapped", "customer_unmapped"}
 
 
 class RelayOrder(models.Model):
@@ -32,16 +31,18 @@ class RelayOrder(models.Model):
         """Queue, counters and store status. Counters use the very domains their links open."""
         self.check_access("read")
         domain = Domain("issue_code", "!=", False)
-        groups = dict(self._read_group(domain, ["issue_code"], ["__count"]))
-        if issue in dict(ISSUES):
-            domain &= Domain("issue_code", "=", issue)
+        review_count = self.search_count(domain)
+        # An order with two problems is found under both, so these can add up to more than the orders waiting.
+        groups = dict(self.env["relay.issue"]._read_group([], ["code"], ["__count"]))
+        if issue in PRIORITY:
+            domain &= Domain("issue_ids.code", "=", issue)
         if search := str(search or "").strip()[:64]:
             # "any!" matches the sale without access to sales: viewers already see its number on their own orders.
             domain &= (
                 Domain("number", "ilike", search) | Domain("external_id", "=", search)
                 | Domain("sale_order_id", "any!", Domain("name", "ilike", search))
                 | Domain("line_ids.sku", "ilike", search))
-        orders = self.search(domain, limit=min(int(limit), 200), order="issue_since, id")
+        orders = self.search(domain, limit=max(1, min(int(limit), 200)), order="issue_since, id")
         progress = [
             ("In fulfillment", [("state", "=", "open"), ("issue_code", "=", False)]),
             ("Store update queued", [("state", "=", "delivered"), ("issue_code", "=", False)]),
@@ -52,7 +53,7 @@ class RelayOrder(models.Model):
             "matching": self.search_count(domain),
             "issues": [
                 {"code": code, "label": label, "count": groups[code]} for code, label in ISSUES if groups.get(code)],
-            "review_count": sum(groups.values()),
+            "review_count": review_count,
             "progress": [
                 {"label": label, "count": self.search_count(domain_), "domain": domain_} for label, domain_ in progress],
             "stores": [self._store_card(store) for store in self.env["relay.store"].search([])],
@@ -71,6 +72,7 @@ class RelayOrder(models.Model):
             "since": fields.Datetime.to_string(self.issue_since),
             "next_action": self.next_action,
             "fix_requested": bool(self.fix_requested_by),
+            "more_issues": max(0, len(self.issue_ids) - 1),
         }
 
     @api.model
@@ -99,6 +101,10 @@ class RelayOrder(models.Model):
         sale = self.sale_order_id
         return {
             **self._queue_card(),
+            "issues": [{
+                "code": issue.code, "label": dict(ISSUES)[issue.code], "detail": issue.detail,
+                "next_action": issue.next_action, "since": fields.Datetime.to_string(issue.since),
+            } for issue in self.issue_ids._by_priority()],
             "state": self.state,
             "state_label": dict(self._fields["state"].selection)[self.state],
             "source_status": self.source_status or "",
@@ -167,11 +173,12 @@ class RelayOrder(models.Model):
         operator = self.env.user.has_group(GROUP_OPERATOR)
         supervisor = self.env.user.has_group(GROUP_SUPERVISOR)
         issue, unbound = self.issue_code, not self.sale_order_id
+        unmapped = bool(MAPPING_ISSUES & set(self.issue_ids.mapped("code")))
         return {
             "preview": operator and unbound and bool(issue) and issue != "existing_sale",
             "check": operator and bool(issue) and not (unbound and issue != "existing_sale"),
-            "request_fix": operator and not supervisor and issue in MAPPING_ISSUES and not self.fix_requested_by,
-            "map": supervisor and issue in MAPPING_ISSUES,
+            "request_fix": operator and not supervisor and unmapped and not self.fix_requested_by,
+            "map": supervisor and unmapped,
             "link_sale": supervisor and issue == "existing_sale",
             "retry_store_update": operator and issue == "outbound_failed" and self.state == "delivered",
             "close": supervisor and bool(issue),
@@ -214,7 +221,7 @@ class RelayOrder(models.Model):
             if assessment.decision != "import":
                 return order._settle_without_sale(source, assessment)
             if order.issue_code != "missing":
-                order._raise_issue("missing", "The earlier problem is solved; the order is ready to import")
+                order._report(ALL_ISSUES, [("missing", "The earlier problem is solved; the order is ready to import")])
             order.preview_ids.filtered(lambda p: p.state == "open").write({"state": "stale"})
             preview = self.env["relay.preview"].with_env(order.env).create({
                 "order_id": order.id, "digest": order._plan_digest(source, assessment), "requested_by": user.id})
@@ -258,17 +265,19 @@ class RelayOrder(models.Model):
         """Compare both sides again. Clears the review only if they really agree."""
         def work(order):
             outcome = order._synchronize(order.store_id, order.external_id, "check")
-            if order.sale_order_id and order.issue_code == "delivery_mismatch":
-                order._evaluate_delivery()
-                outcome = ("review", order.issue_detail) if order.issue_code else outcome
-            return outcome
+            if "delivery_mismatch" not in order.issue_ids.mapped("code"):
+                return outcome
+            order._evaluate_delivery()
+            if order.issue_code:
+                return "review", order.issue_detail
+            return "no_change", "Both sides agree again"
         return self._guarded(GROUP_OPERATOR, work)
 
     def action_request_fix(self, note=""):
         user = self.env.user
 
         def work(order):
-            if order.issue_code not in MAPPING_ISSUES:
+            if not MAPPING_ISSUES & set(order.issue_ids.mapped("code")):
                 return "no_change", "There is no mapping to fix"
             order.write({"fix_requested_by": user.id, "fix_note": str(note or "")[:200]})
             order._log(f"Asked a supervisor for a mapping{': ' + order.fix_note if order.fix_note else ''}", "person")
@@ -317,9 +326,9 @@ class RelayOrder(models.Model):
             if source is None:
                 return "review", order.issue_detail
             order._observe(source)
-            if not order._sale_matches(sale):
+            if order._unsupported_amounts(source) or not order._sale_matches(sale):
                 return "review", f"{sale.name} differs from the store order in products, quantities or total"
-            order._clear_issue()
+            order._report(ALL_ISSUES)
             order.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint})
             order._log(f"Linked existing sale {sale.name}", "person")
             order._evaluate_delivery()
@@ -331,7 +340,7 @@ class RelayOrder(models.Model):
             if order.state != "delivered" or order.issue_code != "outbound_failed":
                 return "no_change", "There is no failed store update"
             order.env["relay.outbound"]._enqueue(order)
-            order._clear_issue()
+            order._report({"outbound_failed"})
             order._log("Store update queued again", "person")
             return "queued", "The store update is queued"
         return self._guarded(GROUP_OPERATOR, work)
@@ -347,7 +356,7 @@ class RelayOrder(models.Model):
             if not order.issue_code:
                 return "no_change", "Only orders in review can be closed"
             source = order._read_source()
-            order._clear_issue()
+            order._report(ALL_ISSUES)
             order.write({
                 "state": "closed", "closed_by_id": user.id,
                 "fingerprint": source.fingerprint if source else order.fingerprint})

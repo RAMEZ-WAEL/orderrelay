@@ -18,6 +18,16 @@ class TestImport(RelayCase):
         self.assertEqual(sale.picking_ids.mapped("state"), ["assigned"])
         self.assertEqual(self.stock(), (10, 2, 8))
 
+    def test_sales_can_be_filtered_by_their_store_order(self):
+        order = self.import_order()
+        manual = self.env["sale.order"].create({"partner_id": self.partner.id, "company_id": self.company.id})
+        sales = self.env["sale.order"].with_user(self.operator)
+        mine = [("company_id", "=", self.company.id)]
+        self.assertEqual(sales.search([*mine, ("relay_order_id", "=", order.id)]), order.sale_order_id)
+        self.assertEqual(sales.search([*mine, ("relay_order_id", "!=", False)]), order.sale_order_id)
+        self.assertEqual(sales.search([*mine, ("relay_order_id", "=", False)]), manual)
+        self.assertEqual(sales.search([*mine, ("relay_order_id", "not in", order.ids)]), manual)
+
     def test_ten_notifications_and_a_late_replay(self):
         self.shop.add(100, [(501, 0, 2, "12.50")])
         first = self.notify(100, "original", b"payload")

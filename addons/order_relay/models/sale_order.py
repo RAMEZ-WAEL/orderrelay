@@ -1,8 +1,12 @@
 from odoo import api, fields, models
+from odoo.fields import Domain
 
 
 class SaleOrder(models.Model):
     _inherit = "sale.order"
+
+    # Every import looks for an unlinked sale with the order's reference; Odoo has no index for that.
+    client_order_ref = fields.Char(index="btree_not_null")
 
     # Computed on purpose: a stored link on the sale could be forged by anyone who may edit sales.
     relay_order_id = fields.Many2one(
@@ -17,14 +21,12 @@ class SaleOrder(models.Model):
 
     @api.model
     def _search_relay_order_id(self, operator, value):
+        """Answered by one subquery, so filtering sales does not load every link."""
         if operator not in ("in", "not in"):
             return NotImplemented
-        linked = self.env["relay.order"].search([("sale_order_id", "!=", False)])
-        ids = {item for item in value if item}
-        matches = linked.filtered(lambda order: order.id in ids).sale_order_id.ids
+        orders = self.env["relay.order"]
+        domain = Domain("id", "in", orders._search(
+            [("id", "in", [item for item in value if item]), ("sale_order_id", "!=", False)]).subselect("sale_order_id"))
         if False in value:
-            unlinked = [("id", "not in", linked.sale_order_id.ids)]
-            domain = ["|", ("id", "in", matches), *unlinked]
-        else:
-            domain = [("id", "in", matches)]
-        return domain if operator == "in" else ["!", *domain]
+            domain |= Domain("id", "not in", orders._search([("sale_order_id", "!=", False)]).subselect("sale_order_id"))
+        return domain if operator == "in" else ~domain

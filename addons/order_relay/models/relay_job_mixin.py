@@ -96,14 +96,20 @@ class RelayJobMixin(models.AbstractModel):
     def _run(self, store_id, job_ids):
         # The jobs themselves may be newer than this cursor's snapshot; only the store is read here.
         engine = self.env["relay.store"].browse(store_id)._as_engine()
+        started, result = time.monotonic(), "ok"
         try:
             in_new_transaction(
                 engine.env, lambda env, attempt: env[self._name].browse(job_ids)._perform(attempt))
         except StoreError as error:
+            result = str(error)  # contains no URL query, body or credential
             self._fail(engine, job_ids, str(error), unexpected=False)
         except Exception as error:
+            result = "unexpected error"
             _logger.exception("OrderRelay: unexpected error in %s%s", self._name, tuple(job_ids))
             self._fail(engine, job_ids, f"Unexpected {type(error).__name__}; see the server log", unexpected=True)
+        _logger.info(
+            "OrderRelay: job=%s ids=%s store=%s ms=%.0f result=%s", self._name, ",".join(map(str, job_ids)), store_id,
+            (time.monotonic() - started) * 1000, result)
 
     @api.model
     def _fail(self, engine, job_ids, message, unexpected):

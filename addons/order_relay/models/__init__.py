@@ -3,6 +3,7 @@ from . import (
     relay_job_mixin,
     relay_store,
     relay_mapping,
+    relay_issue,
     relay_order,
     relay_order_line,
     relay_order_workspace,

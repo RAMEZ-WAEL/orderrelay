@@ -30,7 +30,7 @@ NODE = "node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60c
 ACTIONLINT = "rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
 # Test classes that run side by side, each group in its own copy of one freshly installed database.
 SHARDS = (
-    ("TestServices", "TestImport", "TestWebhook"),
+    ("TestServices", "TestImport", "TestReview", "TestWebhook"),
     ("TestMappingRecovery", "TestOutbound", "TestReconcile", "TestAccess"),
     ("TestWorkload",),
     ("TestConcurrency",),  # commits for real, so it never shares a database
