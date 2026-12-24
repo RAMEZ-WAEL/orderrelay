@@ -6,7 +6,7 @@ WooCommerce again, and runs every check. It fails if a check fails or does not r
 | | |
 | --- | --- |
 | Result | All required checks passed |
-| Finished | 2026-12-24 16:43 UTC, after 619 seconds on a busy disk |
+| Finished | 2026-12-24 16:43 UTC, after 619 seconds, 204 of them for the live failure checks |
 | Source hash | `7c8ebda4b3545e2a3df5ea4b17a5f64d551d1f11a3d80734fb7f54c57b6ead84` |
 | Machine | AMD Ryzen 7 2700X (16 threads), 24 GB memory, Linux, Docker 29.10.1, shared with other work |
 | Container limits | Odoo 2 GB, store 1 GB, store database 512 MB |
@@ -41,7 +41,7 @@ To repeat only these checks: `python3 tools/orderrelay.py verify --keep`, then `
 | A05 | A missed order is found, previewed without effect, and imported once when approved twice | `imported`, then `no_change`. Also after an outage of Odoo | Live and browser: `checks.py outage-recover`, `test_operator_recovers_a_missed_order` | PASS |
 | A06 | An unmapped line holds the whole order until a supervisor maps it | Both lines in one sale. A second approval changed nothing | Browser: `test_supervisor_maps_what_the_operator_could_not` | PASS |
 | A07 | Cancelled, late, short and partly delivered orders never complete the store order | After 1 of 3 units: 9 on hand, 2 reserved, the store still processing and not written to; the backorder completed it with one write. An order cancelled in the store went to review with its sale and stock untouched, and stayed cancelled even after it was shipped | Live: `fulfillment.py`. Addon tests: `test_import.py`, also for late and short orders | PASS |
-| A08 | Lost answers, echoes, a dead worker and retry limits end verified or in review | Lost answer: 2 attempts, 1 write. Two HTTP 503 answers: 3 attempts with growing pauses, completed once. Odoo killed in the middle of an update: taken over 3 seconds after its lease ended, 1 write | Live: `failures.py`. Addon tests: `test_outbound.py`, also for retry limits | PASS |
+| A08 | Lost answers, echoes, a dead worker and retry limits end verified or in review | Lost answer: 2 attempts, 1 write. Two HTTP 503 answers: 3 attempts, 75 and 70 seconds apart (at least 15 and 30 are planned), completed once. Odoo killed in the middle of an update: taken over 3 seconds after its lease ended, 1 write | Live: `failures.py`. Addon tests: `test_outbound.py`, also for retry limits | PASS |
 | A09 | Several pages, an interruption and equal timestamps lose nothing | 5 unannounced orders found over 5 real pages of 2; 8 orders compared | Live: `checks.py paging`. Interruption and equal timestamps: `test_reconcile.py` | PASS |
 | A10 | Bad signatures, malformed messages, wrong roles, direct writes and other companies are refused | All refused, nothing leaked | Live: `checks.py boundaries`. Addon tests: `test_access.py`, `test_webhook.py` | PASS |
 | A11 | Recovery and refusal work in a browser, wide and narrow, without console errors | 8 of 8 passed | Browser: [`test_order_exceptions.py`](../tests/e2e/test_order_exceptions.py) | PASS |
