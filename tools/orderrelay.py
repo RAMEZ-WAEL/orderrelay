@@ -182,8 +182,9 @@ class Stack:
         self.compose("up", "-d", "--wait", *SERVICES)
         self.compose("exec", "-T", "gateway", "nginx", "-s", "reload", capture=True)
         say("Confirming the webhook handshake from the store")
-        self.wp("eval", "foreach ([%s] as $id) { $r = (new WC_Webhook($id))->deliver_ping(); "
-                "if (is_wp_error($r)) { WP_CLI::error($r); } }" % ",".join(map(str, seed["webhooks"].values())))
+        hooks = ",".join(str(int(hook)) for hook in seed["webhooks"].values())
+        self.wp("eval", f"foreach ([{hooks}] as $id) {{ $r = (new WC_Webhook($id))->deliver_ping(); "
+                        "if (is_wp_error($r)) { WP_CLI::error($r); } }")
         return {"store": seed, "odoo": summary}
 
     def start_process(self, *args, output=None):
@@ -230,7 +231,7 @@ def fetch_woocommerce():
     target = CACHE / url.rsplit("/", 1)[1]
     if not target.exists():
         say("Downloading WooCommerce 11.4.1 from wordpress.org")
-        with urllib.request.urlopen(url, timeout=120) as response:
+        with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310 - constant https URL
             data = response.read()
         partial = target.with_suffix(".part")
         partial.write_bytes(data)
@@ -392,6 +393,145 @@ def unit_tests(args):
             stack.compose("--profile", "tools", "down", "--volumes", capture=True, check=False)
 
 
+def lint(args):
+    """Static checks with pinned tools, each in a container without network access."""
+    mount = ["docker", "run", "--rm", "--network", "none", "-v", f"{ROOT}:/src:ro", "-w", "/src"]
+    php = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "deploy/store").rglob("*.php"))]
+    scripts = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "addons").rglob("*.js"))]
+    checks = {
+        "ruff": [*mount, "ghcr.io/astral-sh/ruff:0.17.8", "check", "--no-cache", "."],
+        "php": [*mount, "--entrypoint", "sh", "wordpress:cli-2.12.0-php8.4", "-c",
+                " && ".join(f"php -l {p}" for p in php)],
+        "javascript": [*mount, "--entrypoint", "sh", "node:22-alpine", "-c", " && ".join(
+            f"node --input-type=module --check < {p}" for p in scripts)],
+        "xml": [*mount, "--entrypoint", "python3", odoo_image(), "-c",
+                "import pathlib; from lxml import etree; files = list(pathlib.Path('addons').rglob('*.xml')); "
+                "[etree.parse(str(f)) for f in files]; print(len(files), 'XML files parse')"],
+        "workflow": [*mount, "rhysd/actionlint:1.7.7"],
+    }
+    running = {name: subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+               for name, command in checks.items()}
+    failed = []
+    for name, process in running.items():
+        output = process.communicate()[0]
+        print(f"  {'FAIL' if process.returncode else 'ok  '}  {name}")
+        if process.returncode:
+            failed.append(name)
+            print(output[-3000:])
+    if failed:
+        raise Failure(f"Lint failed: {', '.join(failed)}")
+
+
+def verify(args):
+    """Every required check in fresh, disposable stacks. Any failure or omission is fatal."""
+    stack = Stack("test")
+    results = {}
+
+    def record(check, evidence, passed, detail=""):
+        results.setdefault(check, []).append({"evidence": evidence, "passed": bool(passed), "detail": detail})
+        print(f"  {'PASS' if passed else 'FAIL'}  {check}  {evidence}{': ' + detail if detail else ''}", flush=True)
+
+    def live(check, evidence, script, *arguments):
+        result = stack.compose("run", "--rm", "--no-deps", "-T", "runner", script, *arguments, capture=True, check=False)
+        lines = result.stdout.strip().splitlines()
+        if result.returncode:
+            print(result.stdout[-1500:], result.stderr[-1500:])
+        record(check, evidence, result.returncode == 0, lines[-1].strip() if lines else "")
+        return lines[-1] if lines else ""
+
+    say("Removing the previous test stack, then installing from nothing")
+    stack.destroy()
+    unit = subprocess.Popen([sys.executable, __file__, "test"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        stack.bring_up()
+        if stack.live("blocked.py"):
+            raise Failure("The walkthrough order could not be prepared")
+        images = subprocess.Popen(
+            ["docker", "build", "-q", "-t", f"{stack.project}-browser", str(ROOT / "deploy/browser")],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        output = unit.communicate()[0]
+        print(output)
+        ran = re.search(r"(\d+) tests ran", output)
+        discovered = sum(discover_tests().values())
+        unit_ok = unit.returncode == 0 and ran and int(ran[1]) == discovered
+        for check in ("A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"):
+            record(check, "addon tests, in-memory store", unit_ok, f"{ran[1] if ran else 0} of {discovered} ran")
+        workload = re.search(r"WORKLOAD .*", output)
+        record("Workload", "simulator, not live throughput", unit_ok and workload, workload[0] if workload else "")
+
+        say("Live scenarios against the real store")
+        live("A02", "one real order end to end", "first_order.py")
+        live("A03", "ten notifications and a late replay", "replay.py")
+        live("A10", "live boundaries", "checks.py", "boundaries")
+        live("A09", "live paging", "checks.py", "paging")
+        say("Taking Odoo down while the store keeps selling")
+        stack.compose("stop", "odoo", capture=True)
+        order = live("A05", "order placed during an outage", "checks.py", "outage-order")
+        stack.compose("up", "-d", "--wait", "odoo", capture=True)
+        live("A05", "live recovery after the outage", "checks.py", "outage-recover", order.strip())
+
+        say("Updating the module and bootstrapping a second time")
+        before = live("A01", "state before", "checks.py", "state")
+        stack.bring_up()
+        stack.live("blocked.py")
+        after = live("A01", "state after", "checks.py", "state")
+        record("A01", "bindings, subscriptions and seeds unchanged", before == after and
+               json.loads(after)["topics"] == ["order.created", "order.updated"])
+
+        say("Browser")
+        if images.wait():
+            raise Failure("The browser image could not be built")
+        browser = stack.compose("run", "--rm", "--no-deps", "-T", "browser", capture=True, check=False).stdout
+        passed = re.search(r"(\d+) passed", browser)
+        wanted = (ROOT / "tests/e2e/test_order_exceptions.py").read_text().count("\ndef test_")
+        browser_ok = passed and int(passed[1]) == wanted and "failed" not in browser and "skipped" not in browser
+        if not browser_ok:
+            print(browser[-4000:])
+        for check in ("A05", "A06", "A11"):
+            record(check, "browser on the live systems", browser_ok, f"{passed[1] if passed else 0} of {wanted} passed")
+    finally:
+        if unit.poll() is None:
+            unit.terminate()
+            unit.wait()
+    required = {f"A{n:02}" for n in range(1, 12)} | {"Workload"}
+    missing = sorted(required - results.keys())
+    failed = sorted(check for check, items in results.items() if not all(item["passed"] for item in items))
+    report = LOCAL / "verification.json"
+    report.write_text(json.dumps({
+        "source_sha256": source_hash(), "finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "seconds": round(time.monotonic() - STARTED), "results": results}, indent=2) + "\n")
+    evidence = LOCAL / "evidence"
+    shutil.rmtree(evidence, ignore_errors=True)
+    shutil.copytree(stack.local / "evidence", evidence)
+    if not args.keep:
+        stack.destroy()
+    say(f"Source {source_hash()[:16]}, report {report}")
+    if missing or failed:
+        raise Failure(f"failed: {failed or 'none'}; not run: {missing or 'none'}")
+    print("All required checks passed. A12 (the packaged archive) is separate: make package")
+
+
+def source_files():
+    """Files that make up the public source: tracked or new, never ignored."""
+    listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-co", "--exclude-standard", "-z"],
+                             capture_output=True, text=True)
+    if listing.returncode == 0 and (ROOT / ".git").exists():
+        names = [n for n in listing.stdout.split("\0") if n and (ROOT / n).is_file()]
+    else:  # extracted from the archive
+        names = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*")
+                 if p.is_file() and not {".local", "__pycache__"} & set(p.relative_to(ROOT).parts)]
+    return sorted(names)
+
+
+def source_hash():
+    """One hash over tested source. Documentation and pictures may change without a new test run."""
+    digest = hashlib.sha256()
+    for name in source_files():
+        if not name.startswith("docs/") and not name.endswith(".md"):
+            digest.update(name.encode() + b"\0" + hashlib.sha256((ROOT / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def stop(args):
     Stack(args.mode).stop()
     print(f"Stopped the {args.mode} stack. Its data is kept; `make demo` starts it again.")
@@ -403,13 +543,16 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name, function in {
         "doctor": doctor, "demo": demo, "credentials": credentials, "stop": stop,
-        "replay": scenario("replay.py"), "recover": scenario("recover.py"),
+        "replay": scenario("replay.py"), "recover": scenario("recover.py"), "lint": lint,
     }.items():
         commands.add_parser(name).set_defaults(function=function)
     test = commands.add_parser("test", help="run the addon's tests in a disposable stack")
     test.add_argument("--reuse", action="store_true", help="keep the installed database between runs")
     test.add_argument("--show", type=int, default=5, help="failures to print per group")
     test.set_defaults(function=unit_tests)
+    full = commands.add_parser("verify", help="run every required check in fresh stacks")
+    full.add_argument("--keep", action="store_true", help="leave the test stack running afterwards")
+    full.set_defaults(function=verify)
     args = parser.parse_args()
     try:
         args.function(args)

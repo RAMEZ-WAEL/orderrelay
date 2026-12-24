@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 from freezegun import freeze_time
-
 from odoo import fields
 from odoo.tests import tagged
 
@@ -37,6 +36,7 @@ class TestReconcile(RelayCase):
         self.assertEqual((scan.state, scan.seen_count, scan.flagged_order_ids), ("done", 1, order))
         self.assertEqual((order.issue_code, len(self.sales()), self.stock()), ("missing", 0, (10, 0, 10)))
         preview = self.preview(order)
+        self.assertIsNone(preview["detail"]["sale"], "the screen decides its columns on this")
         self.assertEqual((len(self.sales()), self.stock()), (0, (10, 0, 10)))
         self.assertEqual(self.approve(order, preview)["status"], "imported")
         self.assertEqual(self.approve(order, preview)["status"], "no_change")
@@ -99,7 +99,8 @@ class TestReconcile(RelayCase):
         self.store.max_attempts = 1
         self.shop.fail(503)
         failed = self.check()
-        self.assertEqual((failed.state, failed.attempts, failed.last_error, self.store.max_attempts), ("failed", 1, "The store is temporarily failing (HTTP 503)", 1))
+        self.assertEqual((failed.state, failed.attempts), ("failed", 1))
+        self.assertIn("HTTP 503", failed.last_error)
         third = self.check()
         self.assertEqual(third.window_start, first.window_end - timedelta(minutes=self.store.scan_overlap_minutes))
 

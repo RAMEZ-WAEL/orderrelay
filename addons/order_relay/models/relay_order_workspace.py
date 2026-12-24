@@ -1,4 +1,4 @@
-from odoo import api, fields, models
+from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import UserError
 
 from ..services.snapshot import digest
@@ -76,14 +76,14 @@ class RelayOrder(models.Model):
         return {
             "id": store.id,
             "name": store.name,
-            "scan": scan and {
+            "scan": {
                 "id": scan.id,
                 "state": scan.state,
                 "error": scan.last_error or "",
                 "finished_at": fields.Datetime.to_string(scan.finished_at),
                 "seen": scan.seen_count,
                 "flagged": len(scan.flagged_order_ids),
-            },
+            } if scan else None,
         }
 
     @api.readonly
@@ -104,7 +104,7 @@ class RelayOrder(models.Model):
             "currency": self.source_currency or self.currency_id.name,
             "store_url": f"{self.store_id.admin_url.rstrip('/')}/wp-admin/admin.php?page=wc-orders&action=edit&id={self.external_id}"
             if self.store_id.admin_url else "",
-            "sale": sale and {"id": sale.id, "name": sale.sudo().name, "can_open": sale.has_access("read")},
+            "sale": {"id": sale.id, "name": sale.sudo().name, "can_open": sale.has_access("read")} if sale else None,
             "warehouse": self.store_id.sudo().warehouse_id.name,
             "fix_note": self.fix_note or "",
             "fix_requested_by": self.fix_requested_by.sudo().name or "",
@@ -123,7 +123,7 @@ class RelayOrder(models.Model):
         lines = []
         for line in self.line_ids:
             product = line.product_id.with_context(warehouse_id=warehouse.id)
-            sale_lines = sale.order_line.filtered(lambda l, product=product: product and l.product_id == product)
+            sale_lines = sale.order_line.filtered(lambda item, product=product: product and item.product_id == product)
             open_moves = sale_lines.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
             lines.append({
                 "id": line.id,
@@ -148,7 +148,7 @@ class RelayOrder(models.Model):
         """Business history and notifications, newest first."""
         entries = [{
             "key": f"log-{log.id}", "rank": (1, log.id), "at": fields.Datetime.to_string(log.create_date), "kind": log.kind,
-            "text": log.message, "by": log.actor_id.sudo().name,
+            "text": log.message, "by": "Automatic" if log.actor_id.id == SUPERUSER_ID else log.actor_id.sudo().name,
         } for log in self.log_ids[:TIMELINE_LIMIT]]
         outcomes = dict(self.env["relay.event"]._fields["outcome"].selection)
         entries += [{
@@ -276,7 +276,7 @@ class RelayOrder(models.Model):
         """Create the missing mapping with the supervisor's own rights, so record rules apply to it."""
         self.ensure_one()
         authorize(self, GROUP_SUPERVISOR)
-        line = self.line_ids.filtered(lambda l: l.id == line_id)
+        line = self.line_ids.filtered(lambda item: item.id == line_id)
         if not line or line.product_id:
             raise UserError(self.env._("This line does not need a mapping."))
         mapping = self.env["relay.product.map"].create({

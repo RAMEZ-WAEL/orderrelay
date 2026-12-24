@@ -103,7 +103,7 @@ class RelayScan(models.Model):
         else:
             stamps = [snap.parse_gmt(p.get("date_modified_gmt"), "date_modified_gmt") for p in page]
             last = max(stamps)
-            at_last = [p["id"] for p, stamp in zip(page, stamps) if stamp == last]
+            at_last = [p["id"] for p, stamp in zip(page, stamps, strict=True) if stamp == last]
             carried = self.cursor_ids or [] if self.cursor_at == last else []
             values.update(cursor_at=last, cursor_ids=carried + at_last, next_attempt_at=fields.Datetime.now())
         # A new transaction, because this one began before the flagged orders were committed.

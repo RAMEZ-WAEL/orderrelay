@@ -172,12 +172,41 @@ services:
       - ${ORDERRELAY_LOCAL}/evidence:/evidence
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
+      RELAY_API_KEY: ${RELAY_API_KEY}
+      RELAY_API_SECRET: ${RELAY_API_SECRET}
       RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
       RELAY_WEBHOOK_SECRET: ${RELAY_WEBHOOK_SECRET}
       TOOLS_API_KEY: ${TOOLS_API_KEY}
       TOOLS_API_SECRET: ${TOOLS_API_SECRET}
       PERSONA_PASSWORD: ${PERSONA_PASSWORD}
       ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD}
+      ODOO_PUBLIC_URL: http://127.0.0.1:${ODOO_PORT}
+      STORE_PUBLIC_URL: http://127.0.0.1:${STORE_PORT}
+
+  # Browser tests against the same running systems. URLs are the ones a person uses on the host.
+  browser:
+    build: ./browser
+    profiles: [tools]
+    ipc: host
+    entrypoint: [python3, -m, pytest, -p, no:cacheprovider, -q, --tb=short, -n, "3", --durations=8]
+    working_dir: /e2e
+    volumes:
+      - ../tests/e2e:/e2e:ro
+      - ../tools/live:/live:ro
+      - store-captures:/captures:ro
+      - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+      - ${ORDERRELAY_LOCAL}/evidence:/evidence
+    networks: [private]
+    environment:
+      PYTHONPATH: /live
+      PYTHONDONTWRITEBYTECODE: "1"
+      RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
+      RELAY_WEBHOOK_SECRET: ${RELAY_WEBHOOK_SECRET}
+      TOOLS_API_KEY: ${TOOLS_API_KEY}
+      TOOLS_API_SECRET: ${TOOLS_API_SECRET}
+      PERSONA_PASSWORD: ${PERSONA_PASSWORD}
+      ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD}
+      STORE_ADMIN_PASSWORD: ${STORE_ADMIN_PASSWORD}
       ODOO_PUBLIC_URL: http://127.0.0.1:${ODOO_PORT}
       STORE_PUBLIC_URL: http://127.0.0.1:${STORE_PORT}
 

@@ -1,6 +1,5 @@
-from odoo.exceptions import AccessError, UserError
 from freezegun import freeze_time
-
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .common import RelayCase
@@ -18,7 +17,7 @@ class TestMappingRecovery(RelayCase):
         return order
 
     def map_pen(self, order):
-        line = order.line_ids.filtered(lambda l: not l.product_id)
+        line = order.line_ids.filtered(lambda item: not item.product_id)
         return self.as_user(order, self.supervisor).action_map_product(line.id, self.pen.id)
 
     def test_operator_asks_supervisor_maps_order_imports_once(self):
@@ -38,7 +37,7 @@ class TestMappingRecovery(RelayCase):
         result = self.approve(order, preview)
         self.assertEqual(result["status"], "imported")
         lines = order.sale_order_id.order_line
-        self.assertEqual({l.product_id: l.product_uom_qty for l in lines}, {self.notebook: 1, self.pen: 3})
+        self.assertEqual({line.product_id: line.product_uom_qty for line in lines}, {self.notebook: 1, self.pen: 3})
         self.assertEqual(order.sale_order_id.amount_total, 22.10)
 
         again = self.approve(order, preview)

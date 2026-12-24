@@ -100,6 +100,9 @@ ensure("map_buyer", "relay.customer.map", {
     "store_id": store.id, "external_customer_id": str(seed["buyer"]["id"]), "partner_id": buyer.id})
 
 env.cr.commit()  # noqa: F821
+# Build the web client's bundles now, so the first person to open the demo does not wait for them.
+env["ir.qweb"]._pregenerate_assets_bundles()  # noqa: F821
+env.cr.commit()  # noqa: F821
 print("RESULT " + json.dumps({
     "version": version, "company": company.name, "warehouse": warehouse.name, "store_id": store.id,
     "counts": {m: env[m].search_count([]) for m in (  # noqa: F821

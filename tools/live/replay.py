@@ -6,8 +6,7 @@ read from native Odoo records; the expected table is only compared with them.
 import threading
 import uuid
 
-from common import (
-    ODOO_URL, Odoo, Store, captured_deliveries, deliver, expect, save_evidence, wait_for)
+from common import ODOO_URL, Odoo, Store, captured_deliveries, deliver, expect, save_evidence, wait_for
 
 STAGES = {
     "Initial isolated fixture": (0, 0, 0, 10, 0, 10),
@@ -159,7 +158,7 @@ def main():
             "late test replays after delivery": 2,
         },
         "outcomes": outcomes, "received_before_delivery": len(before_delivery),
-        "table": [dict(zip(("point", *COLUMNS), (name, *values))) for name, values in rows],
+        "table": [dict(zip(("point", *COLUMNS), (name, *values), strict=True)) for name, values in rows],
     }
     save_evidence("replay", summary)
     print("\nNotifications")

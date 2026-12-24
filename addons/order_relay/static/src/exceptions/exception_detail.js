@@ -32,6 +32,11 @@ export class ExceptionDetail extends Component {
         return `${formatMonetary(this.order.total, { digits: [16, 2] })} ${this.order.currency}`;
     }
 
+    /** While a mapping is missing, that is the step to offer first. */
+    get needsMapping() {
+        return ["product_unmapped", "customer_unmapped"].includes(this.order.issue);
+    }
+
     get timeline() {
         const entries = this.order.timeline;
         return this.state.showNotifications ? entries : entries.filter((e) => e.kind !== "notification");

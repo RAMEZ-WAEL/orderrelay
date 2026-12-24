@@ -1,4 +1,4 @@
-import { Component, onWillStart, onWillUnmount, useRef, useState } from "@odoo/owl";
+import { Component, markup, onWillStart, onWillUnmount, useRef, useState } from "@odoo/owl";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { KeepLast } from "@web/core/utils/concurrency";
@@ -162,6 +162,7 @@ export class OrderExceptions extends Component {
             res_model: "relay.order",
             domain,
             views: [[false, "list"], [false, "form"]],
+            help: markup`<p class="o_view_nocontent_empty_folder">${_t("No orders here")}</p>`,
         });
     }
 

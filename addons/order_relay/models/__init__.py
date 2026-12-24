@@ -1,3 +1,4 @@
+# The mixins come first: a model cannot inherit one that is not registered yet.
 from . import (
     relay_job_mixin,
     relay_store,

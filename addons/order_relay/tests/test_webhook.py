@@ -48,7 +48,10 @@ class TestWebhook(RelayFixture, HttpCase):
         self.assertEqual(self.post(good, X_WC_Webhook_Topic="order.deleted").status_code, 400)
         self.assertEqual(self.post(good, X_WC_Webhook_Delivery_ID="../../x").status_code, 400)
         self.assertEqual(self.post(good, path="/order_relay/webhook/unknown").status_code, 404)
-        for bad in (b"{", b"[]", b"null", {"id": "5; x", "status": "processing"}, {"id": 5}, {"id": 5, "status": "<b>"}, {"id": 0, "status": "x"}):
+        malformed = (
+            b"{", b"[]", b"null", {"id": "5; x", "status": "processing"}, {"id": 5}, {"id": 5, "status": "<b>"},
+            {"id": 0, "status": "x"})
+        for bad in malformed:
             with self.subTest(bad):
                 self.assertEqual(self.post(bad).status_code, 400)
         self.assertFalse(self.stored())

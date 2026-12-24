@@ -1,0 +1,21 @@
+line-length = 140
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W", "B", "I", "UP", "S", "BLE", "C4", "SIM", "RUF"]
+ignore = [
+    "RUF012",  # Odoo model attributes are class-level by design
+    "RUF005", "B904", "SIM117",
+    "S603", "S607",  # the CLI runs docker with fixed arguments
+]
+
+[lint.per-file-ignores]
+"addons/order_relay/tests/*" = ["S", "B", "SIM"]
+"tests/*" = ["S"]
+"tools/live/*" = ["S"]
+"**/__init__.py" = ["F401", "I001"]
+"**/__manifest__.py" = ["B018"]
+
+[lint.isort]
+known-third-party = ["odoo"]
+known-first-party = ["common", "recover"]

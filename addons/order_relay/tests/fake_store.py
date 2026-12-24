@@ -66,7 +66,7 @@ class FakeStore:
     def close(self):
         pass
 
-    def request(self, method, url, params=None, json=None, auth=None, verify=None, timeout=None, allow_redirects=None):  # noqa: A002
+    def request(self, method, url, params=None, json=None, auth=None, verify=None, timeout=None, allow_redirects=None):
         assert url.startswith("https://store.test/wp-json/wc/v3/orders"), url
         assert auth == ("ck_test", "cs_test") and verify and timeout and allow_redirects is False
         self.calls[method] += 1

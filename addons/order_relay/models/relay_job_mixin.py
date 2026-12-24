@@ -101,7 +101,7 @@ class RelayJobMixin(models.AbstractModel):
                 engine.env, lambda env, attempt: env[self._name].browse(job_ids)._perform(attempt))
         except StoreError as error:
             self._fail(engine, job_ids, str(error), unexpected=False)
-        except Exception as error:  # noqa: BLE001 - a worker must outlive any single job
+        except Exception as error:
             _logger.exception("OrderRelay: unexpected error in %s%s", self._name, tuple(job_ids))
             self._fail(engine, job_ids, f"Unexpected {type(error).__name__}; see the server log", unexpected=True)
 
@@ -116,7 +116,7 @@ class RelayJobMixin(models.AbstractModel):
                 jobs._exhausted(message, unexpected)
                 return
             delay = min(store.retry_base_seconds * 2 ** (attempts - 1), MAX_BACKOFF_SECONDS)
-            due = fields.Datetime.now() + timedelta(seconds=delay * random.uniform(1, 1.25))
+            due = fields.Datetime.now() + timedelta(seconds=delay * random.uniform(1, 1.25))  # noqa: S311 - jitter
             jobs.write({"next_attempt_at": due, "last_error": message})
             jobs._wake(at=due)
 

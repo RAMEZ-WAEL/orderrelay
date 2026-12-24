@@ -25,5 +25,5 @@ def in_new_transaction(env, work, tries=MAX_TRIES):
             if attempt == tries:
                 raise
             _logger.info("OrderRelay: %s on attempt %s, retrying", type(error).__name__, attempt)
-            time.sleep(random.uniform(0.02, 0.05 * 2 ** attempt))
+            time.sleep(random.uniform(0.02, 0.05 * 2 ** attempt))  # noqa: S311 - jitter
     raise AssertionError("unreachable")

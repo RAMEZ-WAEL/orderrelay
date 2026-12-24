@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: make lint
+
+  addon:
+    name: Fresh install and addon tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # Fails when a test fails, when a test file is not scheduled, or when fewer tests ran than exist.
+      - run: make test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: addon-test-logs
+          path: .local/unit/logs
+
+  live:
+    name: Real WooCommerce, replay and browser
+    needs: [lint, addon]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: make verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-report
+          path: .local/verification.json

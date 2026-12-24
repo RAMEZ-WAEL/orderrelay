@@ -105,7 +105,7 @@
         <div t-if="order.issue" class="o_relay_issue">
             <h3 t-esc="order.issue_label"/>
             <p t-esc="order.detail"/>
-            <p class="mb-0"><b>Next:</b> <t t-esc="order.next_action"/></p>
+            <p t-if="!props.preview" class="mb-0"><b>Next:</b> <t t-esc="order.next_action"/></p>
             <p t-if="order.fix_requested_by" class="mb-0 mt-2 small">
                 Mapping requested by <t t-esc="order.fix_requested_by"/><t t-if="order.fix_note">: <t t-esc="order.fix_note"/></t>
             </p>
@@ -114,7 +114,7 @@
         <div class="o_relay_table_wrap" tabindex="0" role="region" aria-label="Quantities">
             <table class="table o_relay_table">
                 <caption>
-                    <t t-if="props.preview">Proposed result in <t t-esc="order.warehouse"/>. Nothing has changed yet.</t>
+                    <t t-if="props.preview">Proposed result in <t t-esc="order.warehouse"/></t>
                     <t t-else="">Quantities in the store and in <t t-esc="order.warehouse"/></t>
                 </caption>
                 <thead>
@@ -176,13 +176,14 @@
         </div>
 
         <div class="o_relay_actions">
-            <button t-if="order.actions.preview and !props.preview" type="button" class="btn btn-primary" t-att-disabled="props.busy"
+            <button t-if="order.actions.preview and !props.preview" type="button" class="btn"
+                    t-att-class="needsMapping ? 'btn-secondary' : 'btn-primary'" t-att-disabled="props.busy"
                     t-on-click="() => props.run('action_preview')">Preview import</button>
             <button t-if="order.actions.link_sale" type="button" class="btn btn-primary" t-att-disabled="props.busy"
                     t-on-click="() => props.run('action_link_sale')">Link existing sale</button>
             <button t-if="order.actions.retry_store_update" type="button" class="btn btn-primary" t-att-disabled="props.busy"
                     t-on-click="() => props.run('action_retry_store_update')">Retry store update</button>
-            <button t-if="order.actions.request_fix" type="button" class="btn btn-secondary" t-att-disabled="props.busy"
+            <button t-if="order.actions.request_fix" type="button" class="btn btn-primary" t-att-disabled="props.busy"
                     t-on-click="() => this.openForm('request')">Request mapping</button>
             <button t-if="order.actions.check" type="button" class="btn btn-secondary" t-att-disabled="props.busy"
                     t-on-click="() => props.run('action_check')">Check again</button>

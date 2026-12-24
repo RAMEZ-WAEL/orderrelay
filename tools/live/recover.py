@@ -2,7 +2,7 @@
 
 Stops there on purpose. Finding, previewing and approving it is the operator's part, in the browser.
 """
-from common import ODOO_URL, Odoo, Store, expect, wait_for
+from common import ODOO_URL, Odoo, Store, expect
 
 
 def drop_order(store, lines):

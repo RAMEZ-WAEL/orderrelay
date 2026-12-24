@@ -4,7 +4,7 @@ import traceback
 import uuid
 from unittest.mock import patch
 
-from odoo import api, SUPERUSER_ID
+from odoo import SUPERUSER_ID, api
 from odoo.modules.registry import DummyRLock, Registry
 from odoo.tests import BaseCase, get_db_name, tagged
 
