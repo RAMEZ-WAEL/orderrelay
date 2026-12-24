@@ -1,0 +1,37 @@
+<section class="container py-3">
+    <h2>OrderRelay for WooCommerce</h2>
+    <p class="lead">Every paid store order becomes exactly one Odoo sale. Orders that go missing are found and recovered.</p>
+
+    <h3 class="mt-4">What it does</h3>
+    <ul>
+        <li>Imports store orders as confirmed sales with a reserved transfer. Repeated or late notifications change nothing.</li>
+        <li>Compares the store with Odoo on a schedule or on request, and finds orders whose notification was lost.</li>
+        <li>Marks the store order completed after the warehouse has delivered everything.</li>
+        <li>Holds unclear orders in one queue, with the reason, the next step and a preview before anything is imported.</li>
+    </ul>
+
+    <h3 class="mt-4">Set up</h3>
+    <ol>
+        <li>Give one user the role <b>OrderRelay integration</b>. Automatic work runs with that user's rights.</li>
+        <li>Open <b>OrderRelay, Configuration, Stores</b> and enter the store address, the REST API key and the webhook secret.</li>
+        <li>In WooCommerce, add webhooks for created and updated orders. Use your Odoo address followed by the webhook path of the store.</li>
+        <li>Map products and customers, then choose <b>Check store now</b> in Order Exceptions.</li>
+    </ol>
+
+    <h3 class="mt-4">Who can do what</h3>
+    <table class="table">
+        <thead><tr><th>Role</th><th>Can</th></tr></thead>
+        <tbody>
+            <tr><td>Viewer</td><td>See orders, their problems and their history</td></tr>
+            <tr><td>Operator</td><td>Also check stores, preview and approve imports, ask for mappings</td></tr>
+            <tr><td>Supervisor</td><td>Also add mappings, link existing sales and close orders</td></tr>
+            <tr><td>Administrator</td><td>Connect stores and enter their secrets</td></tr>
+        </tbody>
+    </table>
+
+    <h3 class="mt-4">Limits</h3>
+    <p>
+        Each store uses one warehouse and one currency. Orders with shipping charges, discounts, taxes or refunds are held for review
+        and never imported automatically. Stock levels and catalogues are not synchronized. Not tested in production.
+    </p>
+</section>

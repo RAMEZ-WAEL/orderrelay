@@ -1,13 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- Mappings -->
+    <record id="relay_product_map_view_search" model="ir.ui.view">
+        <field name="name">relay.product.map.search</field>
+        <field name="model">relay.product.map</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="external_sku" string="Store SKU or ID" filter_domain="[
+                    '|', '|', ('external_sku', 'ilike', self), ('external_product_id', '=', self), ('external_variation_id', '=', self)]"/>
+                <field name="product_id"/>
+                <field name="store_id"/>
+                <filter name="by_store" string="Store" context="{'group_by': 'store_id'}"/>
+            </search>
+        </field>
+    </record>
     <record id="relay_product_map_view_list" model="ir.ui.view">
         <field name="name">relay.product.map.list</field>
         <field name="model">relay.product.map</field>
         <field name="arch" type="xml">
             <list editable="top">
-                <field name="store_id" readonly="id"/><field name="external_product_id" readonly="id"/>
-                <field name="external_variation_id" readonly="id"/><field name="external_sku"/>
-                <field name="company_id" column_invisible="1"/><field name="product_id"/>
+                <field name="external_sku"/>
+                <field name="product_id"/>
+                <field name="external_product_id" readonly="id"/>
+                <field name="external_variation_id" readonly="id"/>
+                <field name="store_id" readonly="id"/>
+                <field name="company_id" column_invisible="1"/>
             </list>
         </field>
     </record>
@@ -15,14 +32,33 @@
         <field name="name">Product Mappings</field>
         <field name="res_model">relay.product.map</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Tell Odoo which product a store product is</p>
+            <p>Orders are matched by the store's product and variation IDs. The SKU is only for people.</p>
+        </field>
+    </record>
+    <record id="relay_customer_map_view_search" model="ir.ui.view">
+        <field name="name">relay.customer.map.search</field>
+        <field name="model">relay.customer.map</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="partner_id"/>
+                <field name="external_customer_id" operator="="/>
+                <field name="store_id"/>
+                <filter name="guests" string="Guest orders" domain="[('external_customer_id', '=', '0')]"/>
+                <filter name="by_store" string="Store" context="{'group_by': 'store_id'}"/>
+            </search>
+        </field>
     </record>
     <record id="relay_customer_map_view_list" model="ir.ui.view">
         <field name="name">relay.customer.map.list</field>
         <field name="model">relay.customer.map</field>
         <field name="arch" type="xml">
             <list editable="top">
-                <field name="store_id" readonly="id"/><field name="external_customer_id" readonly="id"/>
-                <field name="company_id" column_invisible="1"/><field name="partner_id"/>
+                <field name="partner_id"/>
+                <field name="external_customer_id" readonly="id"/>
+                <field name="store_id" readonly="id"/>
+                <field name="company_id" column_invisible="1"/>
             </list>
         </field>
     </record>
@@ -30,17 +66,31 @@
         <field name="name">Customer Mappings</field>
         <field name="res_model">relay.customer.map</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Tell Odoo which contact a store customer is</p>
+            <p>Store customer 0 stands for every order placed without an account.</p>
+        </field>
     </record>
+
+    <!-- Notifications -->
     <record id="relay_event_view_search" model="ir.ui.view">
         <field name="name">relay.event.search</field>
         <field name="model">relay.event</field>
         <field name="arch" type="xml">
             <search>
-                <field name="external_id"/><field name="delivery_id"/>
+                <field name="external_id" operator="="/>
+                <field name="delivery_id"/>
+                <field name="store_id"/>
                 <filter name="queued" string="Queued" domain="[('state', '=', 'pending')]"/>
                 <filter name="failed" string="Needs attention" domain="[('state', '=', 'failed')]"/>
+                <separator/>
+                <filter name="imported" string="Imported" domain="[('outcome', '=', 'imported')]"/>
+                <filter name="review" string="Sent to review" domain="[('outcome', '=', 'review')]"/>
                 <filter name="duplicate" string="Exact repeats" domain="[('outcome', '=', 'duplicate')]"/>
+                <separator/>
+                <filter name="received" string="Received" date="received_at"/>
                 <filter name="by_outcome" string="Outcome" context="{'group_by': 'outcome'}"/>
+                <filter name="by_order" string="Store order" context="{'group_by': 'order_id'}"/>
             </search>
         </field>
     </record>
@@ -49,33 +99,137 @@
         <field name="model">relay.event</field>
         <field name="arch" type="xml">
             <list create="0" edit="0" delete="0">
-                <field name="received_at"/><field name="store_id"/><field name="external_id"/><field name="topic"/>
-                <field name="delivery_id" optional="hide"/>
-                <field name="state" widget="badge" decoration-success="state == 'done'" decoration-danger="state == 'failed'"/>
-                <field name="outcome"/><field name="attempts"/><field name="message"/><field name="last_error" optional="hide"/>
+                <field name="received_at" string="Received"/>
+                <field name="external_id"/>
+                <field name="state" string="Status" widget="badge" decoration-success="state == 'done'" decoration-danger="state == 'failed'"/>
+                <field name="outcome"/>
+                <field name="message"/>
+                <field name="topic" optional="show"/>
+                <field name="store_id" optional="show"/>
+                <field name="attempts" optional="hide"/>
+                <field name="last_error" string="Last error" optional="hide"/>
+                <field name="delivery_id" string="Delivery ID" optional="hide"/>
             </list>
+        </field>
+    </record>
+    <record id="relay_event_view_form" model="ir.ui.view">
+        <field name="name">relay.event.form</field>
+        <field name="model">relay.event</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <header><field name="state" widget="statusbar" statusbar_visible="pending,done"/></header>
+                <sheet>
+                    <group>
+                        <group string="Notification">
+                            <field name="store_id"/>
+                            <field name="external_id"/>
+                            <field name="received_at" string="Received"/>
+                            <field name="topic"/>
+                            <field name="claimed_status" string="Status in the notification"/>
+                            <field name="delivery_id" string="Delivery ID"/>
+                            <field name="duplicate_of_id" string="Repeats" invisible="not duplicate_of_id"/>
+                        </group>
+                        <group string="Result">
+                            <field name="order_id" string="Store order"/>
+                            <field name="outcome"/>
+                            <field name="message"/>
+                            <field name="processed_at" string="Processed"/>
+                            <field name="attempts"/>
+                            <field name="next_attempt_at" string="Next attempt" invisible="state != 'pending'"/>
+                            <field name="last_error" string="Last error" invisible="not last_error"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
         </field>
     </record>
     <record id="relay_event_action" model="ir.actions.act_window">
         <field name="name">Notifications</field>
         <field name="res_model">relay.event</field>
-        <field name="view_mode">list</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_empty_folder">No notifications here</p>
+            <p>The store sends one whenever an order changes. Processed notifications are removed after 90 days.</p>
+        </field>
+    </record>
+
+    <!-- Store checks -->
+    <record id="relay_scan_view_search" model="ir.ui.view">
+        <field name="name">relay.scan.search</field>
+        <field name="model">relay.scan</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="store_id"/>
+                <field name="requested_by" string="Requested by"/>
+                <filter name="running" string="Running" domain="[('state', '=', 'pending')]"/>
+                <filter name="failed" string="Needs attention" domain="[('state', '=', 'failed')]"/>
+                <filter name="flagged" string="Sent orders to review" domain="[('flagged_order_ids', '!=', False)]"/>
+                <separator/>
+                <filter name="manual" string="Manual" domain="[('kind', '=', 'manual')]"/>
+                <filter name="scheduled" string="Scheduled" domain="[('kind', '=', 'scheduled')]"/>
+                <separator/>
+                <filter name="started" string="Started" date="create_date"/>
+                <filter name="by_store" string="Store" context="{'group_by': 'store_id'}"/>
+                <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+            </search>
+        </field>
     </record>
     <record id="relay_scan_view_list" model="ir.ui.view">
         <field name="name">relay.scan.list</field>
         <field name="model">relay.scan</field>
         <field name="arch" type="xml">
             <list create="0" edit="0" delete="0">
-                <field name="create_date" string="Started"/><field name="store_id"/><field name="kind"/><field name="requested_by"/>
-                <field name="window_start"/><field name="window_end"/>
-                <field name="state" widget="badge" decoration-success="state == 'done'" decoration-danger="state == 'failed'"/>
-                <field name="pages"/><field name="seen_count"/><field name="flagged_order_ids" widget="many2many_tags"/><field name="last_error"/>
+                <field name="create_date" string="Started"/>
+                <field name="store_id"/>
+                <field name="state" string="Status" widget="badge" decoration-success="state == 'done'" decoration-danger="state == 'failed'"/>
+                <field name="seen_count"/>
+                <field name="flagged_order_ids"/>
+                <field name="last_error" string="Last error"/>
+                <field name="kind"/>
+                <field name="requested_by" string="Requested by" optional="show"/>
+                <field name="finished_at" string="Finished" optional="hide"/>
             </list>
+        </field>
+    </record>
+    <record id="relay_scan_view_form" model="ir.ui.view">
+        <field name="name">relay.scan.form</field>
+        <field name="model">relay.scan</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <header><field name="state" widget="statusbar" statusbar_visible="pending,done"/></header>
+                <sheet>
+                    <group>
+                        <group string="Check">
+                            <field name="store_id"/>
+                            <field name="kind"/>
+                            <field name="requested_by" string="Requested by"/>
+                            <field name="create_date" string="Started"/>
+                            <field name="finished_at" string="Finished"/>
+                        </group>
+                        <group string="Result">
+                            <field name="window_start" string="Orders changed from"/>
+                            <field name="window_end" string="Until"/>
+                            <field name="seen_count"/>
+                            <field name="pages"/>
+                            <field name="next_attempt_at" string="Next attempt" invisible="state != 'pending'"/>
+                            <field name="last_error" string="Last error" invisible="not last_error"/>
+                        </group>
+                    </group>
+                    <div class="o_horizontal_separator">Sent to review</div>
+                    <field name="flagged_order_ids"><list>
+                        <field name="number"/><field name="issue_code" string="Reason now"/><field name="state" string="Status"/><field name="sale_order_id"/>
+                    </list></field>
+                </sheet>
+            </form>
         </field>
     </record>
     <record id="relay_scan_action" model="ir.actions.act_window">
         <field name="name">Store Checks</field>
         <field name="res_model">relay.scan</field>
-        <field name="view_mode">list</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_empty_folder">No checks here</p>
+            <p>A check compares recently changed store orders with Odoo and sends differences to review.</p>
+        </field>
     </record>
 </odoo>
