@@ -521,9 +521,11 @@ def break_things(checks):
         stack.compose("unpause", "store-scheduler", capture=True)
     checks.live(("A05", "live, store unreachable", "notifications.py", "outage-wait", waiting, new))
     stack.compose("up", "-d", "--wait", "store", capture=True)
-    say("Store back; everything at once for eight more orders")
-    checks.live(("A05", "live recovery after the store outage", "notifications.py", "outage-finish", waiting, new),
-                ("A04", "live, simultaneous notifications, approvals and check", "notifications.py", "burst"))
+    # One after the other: a check asked for while one is running joins it, and would miss orders placed since it began.
+    say("Store back: one check must settle what was given up")
+    checks.live(("A05", "live recovery after the store outage", "notifications.py", "outage-finish", waiting, new))
+    say("Everything at once for eight more orders")
+    checks.live(("A04", "live, simultaneous notifications, approvals and check", "notifications.py", "burst"))
 
 
 def failures(args):
