@@ -15,7 +15,8 @@ def binding(api, order):
 def open_order(page, order):
     """Find the order through the queue's own search and open it."""
     page.goto(SCREEN)
-    page.get_by_role("searchbox", name="Search the queue").fill(order["number"])
+    with page.expect_response("**/get_workspace*"):  # otherwise the click could come before the search
+        page.get_by_role("searchbox", name="Search the queue").fill(order["number"])
     page.locator(f"[data-order='#{order['number']}']").click()
     detail = page.get_by_role("region", name="Selected order")
     expect(detail.get_by_role("heading", name=f"Store order #{order['number']}")).to_be_visible()

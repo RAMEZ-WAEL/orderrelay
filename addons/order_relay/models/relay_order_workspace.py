@@ -1,5 +1,6 @@
 from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import UserError
+from odoo.fields import Domain
 
 from ..services.snapshot import digest
 from ..services.woo_client import StoreError
@@ -30,14 +31,16 @@ class RelayOrder(models.Model):
     def get_workspace(self, search="", issue=None, limit=QUEUE_LIMIT):
         """Queue, counters and store status. Counters use the very domains their links open."""
         self.check_access("read")
-        domain = [("issue_code", "!=", False)]
+        domain = Domain("issue_code", "!=", False)
         groups = dict(self._read_group(domain, ["issue_code"], ["__count"]))
         if issue in dict(ISSUES):
-            domain.append(("issue_code", "=", issue))
+            domain &= Domain("issue_code", "=", issue)
         if search := str(search or "").strip()[:64]:
-            domain += [
-                "|", "|", "|", ("number", "ilike", search), ("external_id", "=", search),
-                ("sale_order_id.name", "ilike", search), ("line_ids.sku", "ilike", search)]
+            # "any!" matches the sale without access to sales: viewers already see its number on their own orders.
+            domain &= (
+                Domain("number", "ilike", search) | Domain("external_id", "=", search)
+                | Domain("sale_order_id", "any!", Domain("name", "ilike", search))
+                | Domain("line_ids.sku", "ilike", search))
         orders = self.search(domain, limit=min(int(limit), 200), order="issue_since, id")
         progress = [
             ("In fulfillment", [("state", "=", "open"), ("issue_code", "=", False)]),

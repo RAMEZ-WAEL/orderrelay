@@ -167,3 +167,17 @@ class TestAccess(RelayCase):
         self.assertFalse(any(detail["actions"].values()))
         self.assertNotIn("picking_ids", order.with_user(self.viewer).fields_get())
         self.assertTrue(order.with_user(self.operator).picking_ids)
+
+    def test_viewer_can_search_by_sale_number(self):
+        """The queue shows the sale's number to viewers, so searching must not need access to sales."""
+        order = self.import_order()
+        order._raise_issue("status_conflict", "For the test")
+        queue = self.env["relay.order"].with_user(self.viewer)
+        for text in (order.sale_order_id.name, order.number):
+            self.assertEqual([card["id"] for card in queue.get_workspace(search=text)["orders"]], order.ids)
+        self.assertFalse(queue.get_workspace(search="no-such-sale")["orders"])
+        listed = queue.web_search_read([], {"number": {}, "sale_order_id": {"fields": {"display_name": {}}}})["records"]
+        self.assertEqual(listed[0]["sale_order_id"]["display_name"], order.sale_order_id.name)
+        for user, offered in ((self.viewer, False), (self.operator, True)):
+            search_view = self.env["relay.order"].with_user(user).get_view(view_type="search")["arch"]
+            self.assertEqual('name="sale_order_id"' in search_view, offered)

@@ -68,4 +68,5 @@ about production capacity.
 | Addon tests | An order closed by a supervisor did not return to review after the store changed it | The change is now assessed and sent to a person |
 | Browser | The preview table showed columns of a sale that did not exist yet | The server returns no sale instead of an empty record |
 | Archive check | Odoo's own chat greeting covered the narrow screen on a user's first visit, so one browser test failed | The demo users are created with the greeting turned off |
+| Archive check | Searching the queue failed for viewers, because it looked into sales they may not open. A quick click had hidden it from the browser test | The search no longer needs access to sales; an addon test covers it, and the browser test waits for the search |
 | `make verify` | A busy disk stalled the store database for 47 seconds and one live check timed out | The synthetic store flushes to disk less often |

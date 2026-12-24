@@ -6,7 +6,7 @@
         <field name="arch" type="xml">
             <search>
                 <field name="number" filter_domain="['|', ('number', 'ilike', self), ('external_id', '=', self)]"/>
-                <field name="sale_order_id"/>
+                <field name="sale_order_id" groups="sales_team.group_sale_salesman,stock.group_stock_user"/>
                 <field name="line_ids" string="SKU" filter_domain="[('line_ids.sku', 'ilike', self)]"/>
                 <field name="store_id"/>
                 <filter name="review" string="Needs review" domain="[('issue_code', '!=', False)]"/>
