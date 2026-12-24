@@ -497,6 +497,10 @@ class RelayOrder(models.Model):
         elif self.state == "completed":
             return self._raise_issue("status_conflict", "The store order was reopened after it had been completed")
         self._clear_issue(SOURCE_ISSUES)
+        stopped = self.outbound_ids.filtered(lambda update: update.state == "failed")
+        if self.state == "delivered" and stopped and not self.issue_code:
+            # The problem that is now solved had replaced this one, which still needs a person.
+            return self._raise_issue("outbound_failed", stopped.last_error)
         return "no_change", f"Already linked to {sale.name}"
 
     # -- Fulfillment (called from native transfers) ---------------------------------------------

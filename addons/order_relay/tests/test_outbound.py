@@ -103,6 +103,25 @@ class TestOutbound(RelayCase):
                 self.assertEqual(order.issue_code, "outbound_failed")
         self.assertEqual(self.shop.calls["PUT"], 0)
 
+    def test_failed_update_stays_in_review_after_the_store_changes_back(self):
+        for number, (status, writes) in enumerate({"processing": 1, "completed": 0}.items(), 1):
+            with self.subTest(status):
+                order = self.import_order(number, lines=[(501, 0, 1, "12.50")])
+                self.shop.change(number, status="cancelled")
+                self.deliver(order)
+                self.assertEqual(self.update(order).state, "failed")
+                self.as_user(order, self.operator).action_check()
+                self.assertEqual(order.issue_code, "status_conflict")
+                self.shop.change(number, status=status)
+                self.notify(number)
+                self.drain()
+                self.assertEqual((order.state, order.issue_code), ("delivered", "outbound_failed"))
+                before = self.shop.calls["PUT"]
+                self.as_user(order, self.operator).action_retry_store_update()
+                self.update(order)
+                self.assertEqual((order.state, order.issue_code), ("completed", False))
+                self.assertEqual(self.shop.calls["PUT"] - before, writes)
+
     def test_refused_update_is_not_repeated(self):
         order = self.delivered()
         self.shop.fail(400, method="PUT")
