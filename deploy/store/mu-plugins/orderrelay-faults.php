@@ -17,7 +17,11 @@ if ( 'test' === getenv( 'ORDERRELAY_MODE' ) ) {
 	add_action( 'woocommerce_order_status_changed', 'orderrelay_journal_status', 10, 3 );
 }
 
-const ORDERRELAY_HOLD_LIMIT = 50; // seconds; the gateway waits 60 and Odoo 15
+/*
+ * Seconds. Only a safety net: disarm() ends a hold. It must outlast a restart of Odoo on a busy machine, because the
+ * store announces the held change when the request ends, does so once, and nobody would hear it before that.
+ */
+const ORDERRELAY_HOLD_LIMIT = 180;
 
 /** One line per event, readable by the scenarios. This is the count that does not depend on Odoo. */
 function orderrelay_journal( $order_id, $event, $values ) {

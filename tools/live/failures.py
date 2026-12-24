@@ -264,7 +264,7 @@ def death_start():
     Also prepares a product, so that notifications.py can sell it while Odoo is dead.
     """
     fixture, spare = imported(), Fixture()
-    arm(fixture.order_id, PUT=["hold"])  # released by death-finish, or by the store after 50 seconds
+    arm(fixture.order_id, PUT=["hold"])  # released by death-finish
     ship(fixture)
     wait_for("the store to hold its answer", lambda: journal(fixture.order_id, "held"), interval=0.1)
     print(fixture.order_id, spare.external_product[0])
