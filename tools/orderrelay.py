@@ -169,7 +169,9 @@ class Stack:
         say(f"Starting databases and store ({self.project})")
         self.compose("up", "-d", "--wait", "--quiet-pull", "odoo-db", "store-db", "store")
         # New volumes belong to root; the web server and the scheduler both write captures as uid 33.
-        self.compose("exec", "-T", "store", "chown", "33:33", "/var/orderrelay/captures")
+        # Faults are written by the scenario runner, which has yet another user id.
+        self.compose("exec", "-T", "store", "sh", "-c",
+                     "chown 33:33 /var/orderrelay/captures && chmod 1777 /var/orderrelay/faults")
         installed = self.odoo_module_installed()
         say("Updating the Odoo module" if installed else "Installing Odoo with the OrderRelay module")
         if installed:
@@ -430,27 +432,67 @@ def lint(args):
         raise Failure(f"Lint failed: {', '.join(failed)}")
 
 
-def verify(args):
-    """Every required check in fresh, disposable stacks. Any failure or omission is fatal."""
-    stack = Stack("test")
-    results = {}
+class Checks:
+    """Results of one run, by check."""
 
-    def record(check, evidence, passed, detail=""):
-        results.setdefault(check, []).append({"evidence": evidence, "passed": bool(passed), "detail": detail})
+    def __init__(self, stack):
+        self.stack = stack
+        self.results = {}
+
+    def record(self, check, evidence, passed, detail=""):
+        self.results.setdefault(check, []).append({"evidence": evidence, "passed": bool(passed), "detail": detail})
         print(f"  {'PASS' if passed else 'FAIL'}  {check}  {evidence}{': ' + detail if detail else ''}", flush=True)
 
-    def live(*checks):
+    def live(self, *checks):
         """Run (check, evidence, script, arguments...) side by side and return each last line."""
-        processes = [stack.start_process("run", "--rm", "--no-deps", "-T", "runner", *command, output=subprocess.PIPE)
-                     for _, _, *command in checks]
+        processes = [self.stack.start_process(
+            "run", "--rm", "--no-deps", "-T", "runner", *command, output=subprocess.PIPE) for _, _, *command in checks]
         last_lines = []
         for (check, evidence, *_), process in zip(checks, processes, strict=True):
             output = process.communicate()[0].strip()
             last_lines.append(output.splitlines()[-1].strip() if output else "")
             if process.returncode:
                 print(output[-3000:])
-            record(check, evidence, process.returncode == 0, last_lines[-1][:160])
+            self.record(check, evidence, process.returncode == 0, last_lines[-1][:160])
         return last_lines
+
+    def failed(self):
+        return sorted(check for check, items in self.results.items() if not all(item["passed"] for item in items))
+
+
+def break_things(checks):
+    """Kill the worker, break the store and deliver in parts, on the real systems (A07, A08)."""
+    stack = checks.stack
+    say("Killing Odoo while it completes a store order")
+    [order] = checks.live(("A08", "live, update in progress", "failures.py", "death-start"))
+    stack.compose("kill", "--signal", "SIGKILL", "odoo", capture=True)
+    code = stack.compose("ps", "--all", "--format", "{{.ExitCode}}", "odoo", capture=True).stdout.strip()
+    checks.record("A08", "live, Odoo killed", code == "137", f"exit code {code}")
+    stack.compose("up", "-d", "--wait", "odoo", capture=True)
+    say("Waiting for the dead worker's real lease, and running the other failures meanwhile")
+    checks.live(("A08", "live, worker death", "failures.py", "death-finish", order),
+                ("A08", "live, lost answer", "failures.py", "lost-answer"),
+                ("A08", "live, store answers HTTP 503", "failures.py", "store-down"),
+                ("A07", "live, partial then full delivery", "fulfillment.py", "partial"),
+                ("A07", "live, cancelled in the store after import", "fulfillment.py", "cancelled"))
+
+
+def failures(args):
+    """Only the failure scenarios, on the test stack a `verify --keep` left behind."""
+    stack = Stack("test")
+    stack.require_running()
+    checks = Checks(stack)
+    break_things(checks)
+    if checks.failed():
+        raise Failure(f"failed: {checks.failed()}")
+    say("All failure scenarios passed")
+
+
+def verify(args):
+    """Every required check in fresh, disposable stacks. Any failure or omission is fatal."""
+    stack = Stack("test")
+    checks = Checks(stack)
+    results, record, live = checks.results, checks.record, checks.live
 
     say("Removing the previous test stack, then installing from nothing")
     stack.destroy()
@@ -482,6 +524,7 @@ def verify(args):
         [order] = live(("A05", "order placed during an outage", "checks.py", "outage-order"))
         stack.compose("up", "-d", "--wait", "odoo", capture=True)
         live(("A05", "live recovery after the outage", "checks.py", "outage-recover", order))
+        break_things(checks)
 
         say("Updating the module and bootstrapping a second time")
         [before] = live(("A01", "state before", "checks.py", "state"))
@@ -507,8 +550,7 @@ def verify(args):
             unit.terminate()
             unit.wait()
     required = {f"A{n:02}" for n in range(1, 12)} | {"Workload"}
-    missing = sorted(required - results.keys())
-    failed = sorted(check for check, items in results.items() if not all(item["passed"] for item in items))
+    missing, failed = sorted(required - results.keys()), checks.failed()
     report = LOCAL / "verification.json"
     report.write_text(json.dumps({
         "source_sha256": source_hash(), "finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -611,7 +653,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name, function in {
         "doctor": doctor, "demo": demo, "credentials": credentials, "stop": stop,
-        "replay": scenario("replay.py"), "recover": scenario("recover.py"), "lint": lint, "remove": remove,
+        "replay": scenario("replay.py"), "recover": scenario("recover.py"), "failures": failures, "lint": lint,
+        "remove": remove,
     }.items():
         commands.add_parser(name).set_defaults(function=function)
     test = commands.add_parser("test", help="run the addon's tests in a disposable stack")

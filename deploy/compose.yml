@@ -33,7 +33,9 @@ x-store: &store-env
 x-store-volumes: &store-volumes
   - store-data:/var/www/html
   - store-captures:/var/orderrelay/captures
+  - store-faults:/var/orderrelay/faults
   - ./store/mu-plugins/orderrelay-demo.php:/var/www/html/wp-content/mu-plugins/orderrelay-demo.php:ro
+  - ./store/mu-plugins/orderrelay-faults.php:/var/www/html/wp-content/mu-plugins/orderrelay-faults.php:ro
   - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
 
 x-store-cli: &store-cli
@@ -95,7 +97,9 @@ services:
 
   store:
     image: wordpress:7.1.5-php8.4-apache@sha256:7aa67f566e296026d1c318fd052d8d32dca54382cf834a8083c147a5ecc53f23
-    environment: *store-env
+    environment:
+      <<: *store-env
+      ORDERRELAY_MODE: ${ORDERRELAY_MODE}  # fault injection works in the test stack only
     volumes: *store-volumes
     networks: [private]
     mem_limit: 1g
@@ -171,6 +175,7 @@ services:
     volumes:
       - ../tools/live:/live:ro
       - store-captures:/captures:ro
+      - store-faults:/faults
       - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
       - ${ORDERRELAY_LOCAL}/evidence:/evidence
     environment:
@@ -227,3 +232,4 @@ volumes:
   store-db:
   store-data:
   store-captures:
+  store-faults:

@@ -18,4 +18,4 @@ ignore = [
 
 [lint.isort]
 known-third-party = ["odoo"]
-known-first-party = ["common", "recover"]
+known-first-party = ["common", "faults", "recover", "replay"]
