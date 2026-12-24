@@ -42,8 +42,9 @@ Tests: 78 addon tests and 7 browser tests ran. None were skipped.
 
 ## Synthetic workload
 
-[`test_workload.py`](../addons/order_relay/tests/test_workload.py) generates a seeded mix of new, repeated and blocked orders
-and compares the totals with a separately calculated expectation.
+[`test_workload.py`](../addons/order_relay/tests/test_workload.py) sends 1,000 notifications for 200 orders in a shuffled, seeded
+order: some exact repeats, some new deliveries for a known order. Sales, units, amounts and reserved stock are compared
+with a separately calculated expectation.
 
 Last run: 200 orders, 1,000 notifications, 419 exact repeats, 0 errors, 31.2 seconds. Totals matched.
 
