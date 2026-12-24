@@ -11,8 +11,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,6 +93,7 @@ class Stack:
             "COMPOSE_PROJECT_NAME": self.project,
             "ORDERRELAY_MODE": self.mode,
             "ORDERRELAY_LOCAL": self.local,
+            "HOST_USER": f"{os.getuid()}:{os.getgid()}",
             "ORDERRELAY_CACHE": CACHE,
             "ODOO_PORT": ports[0],
             "STORE_PORT": ports[1],
@@ -216,6 +219,7 @@ class Stack:
         """Remove this stack's containers, volumes and generated files. Never touches another project."""
         if self.env_file.exists():
             self.compose("--profile", "tools", "down", "--volumes", "--remove-orphans", capture=True)
+        if self.local.exists():
             shutil.rmtree(self.local)
 
 
@@ -532,6 +536,61 @@ def source_hash():
     return digest.hexdigest()
 
 
+def package(args):
+    """Build the source archive, then prove it works from a new directory with new ports and volumes (A12)."""
+    git = ["git", "-C", str(ROOT)]
+    if subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout:
+        raise Failure("Commit the work first: the archive is built from a clean revision")
+    revision = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    archive = output / "orderrelay.zip"
+    subprocess.run([*git, "archive", "--format=zip", "--prefix=orderrelay/", "-o", str(archive), revision], check=True)
+    known_secrets = [value for path in LOCAL.glob("*/stack.env") for line in path.read_text().splitlines()
+                     for key, _, value in [line.partition("=")] if key.endswith(("_PASSWORD", "_KEY", "_SECRET"))]
+    with zipfile.ZipFile(archive) as bundle:
+        names = [name for name in bundle.namelist() if not name.endswith("/")]
+        for name in names:
+            if re.search(r"PROGRESS|ODOO_ORDERRELAY|/private/|/\.local/|/\.git/|\.(env|log|pem|key|sql|dump)$", name):
+                raise Failure(f"{name} must not be published")
+            data = bundle.read(name)
+            if any(secret.encode() in data for secret in known_secrets):
+                raise Failure(f"{name} contains a generated local secret")
+        checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (output / "orderrelay.zip.sha256").write_text(f"{checksum}  orderrelay.zip\n")
+        say(f"{len(names)} files, {archive.stat().st_size // 1024} KiB, sha256 {checksum}")
+        workdir = Path(tempfile.mkdtemp(prefix="archive-check-", dir=output))
+        bundle.extractall(workdir)
+    source = workdir / "orderrelay"
+    results = []
+    try:
+        for command in ("doctor", "demo", "replay", "recover", "verify", "stop"):
+            say(f"make {command}, in the extracted copy")
+            started = time.monotonic()
+            with (workdir / f"{command}.log").open("w") as log:
+                code = subprocess.run(["make", command], cwd=source, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+            results.append({"command": f"make {command}", "exit": code, "seconds": round(time.monotonic() - started)})
+            if code:
+                raise Failure(f"make {command} failed:\n{(workdir / f'{command}.log').read_text()[-4000:]}")
+    finally:
+        report = source / ".local/verification.json"
+        (output / "release-receipt.json").write_text(json.dumps({
+            "check": "A12", "passed": len(results) == 6 and not any(item["exit"] for item in results),
+            "archive_sha256": checksum, "revision": revision, "source_sha256": source_hash(),
+            "finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "commands": results,
+            "verification_inside_the_copy": json.loads(report.read_text()) if report.exists() else None}, indent=2) + "\n")
+        subprocess.run(["make", "remove"], cwd=source, capture_output=True, check=False)
+    shutil.rmtree(workdir)
+    say(f"A12 passed. Receipt: {output / 'release-receipt.json'}")
+
+
+def remove(args):
+    """Delete this directory's own stacks, including their data."""
+    for mode in PREFERRED_PORTS:
+        Stack(mode).destroy()
+    print("Removed this copy's containers, volumes and generated secrets. Other projects are untouched.")
+
+
 def stop(args):
     Stack(args.mode).stop()
     print(f"Stopped the {args.mode} stack. Its data is kept; `make demo` starts it again.")
@@ -543,7 +602,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name, function in {
         "doctor": doctor, "demo": demo, "credentials": credentials, "stop": stop,
-        "replay": scenario("replay.py"), "recover": scenario("recover.py"), "lint": lint,
+        "replay": scenario("replay.py"), "recover": scenario("recover.py"), "lint": lint, "remove": remove,
     }.items():
         commands.add_parser(name).set_defaults(function=function)
     test = commands.add_parser("test", help="run the addon's tests in a disposable stack")
@@ -553,6 +612,9 @@ def main():
     full = commands.add_parser("verify", help="run every required check in fresh stacks")
     full.add_argument("--keep", action="store_true", help="leave the test stack running afterwards")
     full.set_defaults(function=verify)
+    release = commands.add_parser("package", help="build the source archive and test it from a new directory")
+    release.add_argument("--output", default=str(LOCAL / "release"))
+    release.set_defaults(function=package)
     args = parser.parse_args()
     try:
         args.function(args)

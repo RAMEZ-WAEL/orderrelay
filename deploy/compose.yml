@@ -188,6 +188,7 @@ services:
     build: ./browser
     profiles: [tools]
     ipc: host
+    user: ${HOST_USER}  # so the screenshots belong to the person who ran the tests
     entrypoint: [python3, -m, pytest, -p, no:cacheprovider, -q, --tb=short, -n, "3", --durations=8]
     working_dir: /e2e
     volumes:
@@ -198,6 +199,7 @@ services:
       - ${ORDERRELAY_LOCAL}/evidence:/evidence
     networks: [private]
     environment:
+      HOME: /tmp
       PYTHONPATH: /live
       PYTHONDONTWRITEBYTECODE: "1"
       RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
