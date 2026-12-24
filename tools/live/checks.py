@@ -9,7 +9,7 @@ import uuid
 
 import requests
 
-from common import CA, INTAKE, STORE, Odoo, Store, captured_deliveries, deliver, expect, save_evidence, sign, wait_for
+from common import CA, INTAKE, STORE, Odoo, Store, captured_deliveries, deliver, expect, new_sku, save_evidence, sign, wait_for
 from recover import drop_order
 
 
@@ -67,7 +67,7 @@ def paging():
     record = store_record()
     scan(operator, record["id"])  # start from a fresh checkpoint
     # One unit each of an unmapped product: this test is about finding orders, not about stock.
-    item = store.call("POST", "/products", json={"name": "Paging Card", "sku": f"PG-{uuid.uuid4().hex[:6]}", "regular_price": "1.00"})
+    item = store.call("POST", "/products", json={"name": "Paging Card", "sku": new_sku("PG"), "regular_price": "1.00"})
     placed = {drop_order(store, [((item["id"], 0), 1)])["id"] for _ in range(5)}
     admin("relay.store", "write", [record["id"]], {"scan_page_size": 2})
     try:

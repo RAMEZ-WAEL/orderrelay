@@ -6,7 +6,7 @@ read from native Odoo records; the expected table is only compared with them.
 import threading
 import uuid
 
-from common import ODOO_URL, Odoo, Store, captured_deliveries, deliver, expect, save_evidence, wait_for
+from common import ODOO_URL, Odoo, Store, captured_deliveries, deliver, expect, new_sku, save_evidence, wait_for
 
 STAGES = {
     "Initial isolated fixture": (0, 0, 0, 10, 0, 10),
@@ -22,7 +22,7 @@ class Fixture:
     def __init__(self):
         self.store, self.admin = Store(), Odoo("admin")
         self.operator, self.warehouse_user = Odoo("operator"), Odoo("warehouse")
-        self.sku = f"NB-{uuid.uuid4().hex[:8].upper()}"
+        self.sku = new_sku("NB")
         self.connection = self.admin.search_read("relay.store", [("code", "=", "PINE")], ["warehouse_id", "company_id"])[0]
         self.warehouse_id = self.connection["warehouse_id"][0]
         warehouse = self.admin("stock.warehouse", "read", [self.warehouse_id], ["lot_stock_id", "view_location_id"])[0]

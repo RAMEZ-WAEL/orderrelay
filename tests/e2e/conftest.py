@@ -1,12 +1,11 @@
 """Real browser, real Odoo, real WooCommerce. Data is created through both products' own APIs."""
 import os
-import uuid
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from common import ODOO_URL, STORE_URL, Odoo, Store
+from common import ODOO_URL, STORE_URL, Odoo, Store, new_sku
 
 SHOTS = Path("/evidence/screenshots")
 expect.set_options(timeout=20_000)
@@ -81,7 +80,7 @@ def new_product(store):
     location = admin("stock.warehouse", "read", [connection["warehouse_id"][0]], ["lot_stock_id"])[0]["lot_stock_id"][0]
 
     def create(name, mapped=True):
-        sku = f"T-{uuid.uuid4().hex[:6].upper()}"
+        sku = new_sku("T")
         listed = store.call("POST", "/products", json={
             "name": name, "sku": sku, "regular_price": "12.50", "manage_stock": True, "stock_quantity": 10})
         product = admin("product.product", "create", {

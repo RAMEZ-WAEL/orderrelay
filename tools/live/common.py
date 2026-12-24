@@ -4,6 +4,8 @@ import hashlib
 import hmac
 import json
 import os
+import random
+import string
 import time
 from pathlib import Path
 
@@ -121,6 +123,11 @@ def deliver(body, headers):
     headers = {name: str(value) for name, value in headers.items()}
     response = requests.post(INTAKE, data=body, headers=headers, verify=CA, timeout=30)
     return response.status_code, response.json()
+
+
+def new_sku(prefix):
+    """Letters only: the queue searches SKUs and order numbers, so a digit could match someone else's order."""
+    return f"{prefix}-{''.join(random.choices(string.ascii_uppercase, k=8))}"
 
 
 def save_evidence(name, data):
