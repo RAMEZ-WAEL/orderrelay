@@ -30,8 +30,8 @@ class RelayScan(models.Model):
     window_end = fields.Datetime(required=True, readonly=True)
     cursor_at = fields.Datetime(readonly=True, help="Modification time of the last order handled.")
     cursor_ids = fields.Json(readonly=True)
-    pages = fields.Integer(readonly=True)
-    seen_count = fields.Integer(readonly=True, string="Orders compared")
+    pages = fields.Integer(default=0, readonly=True)
+    seen_count = fields.Integer(default=0, readonly=True, string="Orders compared")
     flagged_order_ids = fields.Many2many("relay.order", readonly=True, string="Sent to review")
     finished_at = fields.Datetime(readonly=True)
 

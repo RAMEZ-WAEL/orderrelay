@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+<t t-name="order_relay.OrderExceptions">
+    <Layout className="'o_relay'" display="display">
+        <t t-set-slot="layout-buttons">
+            <button type="button" class="btn btn-secondary" t-on-click="refresh">Refresh</button>
+        </t>
+        <div t-if="state.error" class="o_relay_empty" role="alert">
+            <h3>The queue could not be loaded</h3>
+            <p t-esc="state.error"/>
+            <button type="button" class="btn btn-primary" t-on-click="loadQueue">Try again</button>
+        </div>
+        <t t-elif="state.workspace">
+            <header class="o_relay_summary">
+                <div class="o_relay_counts">
+                    <button type="button" class="o_relay_count" t-on-click="openReviewList">
+                        <strong t-esc="state.workspace.review_count"/> <span>Needs review</span>
+                    </button>
+                    <button t-foreach="state.workspace.progress" t-as="item" t-key="item.label" type="button"
+                            class="o_relay_count" t-on-click="() => this.openList(item.label, item.domain)">
+                        <strong t-esc="item.count"/> <span t-esc="item.label"/>
+                    </button>
+                </div>
+                <div t-foreach="state.workspace.stores" t-as="store" t-key="store.id" class="o_relay_store">
+                    <div>
+                        <span class="fw-bold" t-esc="store.name"/>
+                        <span class="d-block small text-muted" role="status" t-att-title="fullTime(store.scan and store.scan.finished_at)"
+                              t-esc="checkSummary(store)"/>
+                    </div>
+                    <button t-if="state.workspace.can_operate" type="button" class="btn btn-secondary"
+                            t-att-disabled="state.checking" t-on-click="() => this.checkStore(store)">
+                        <t t-if="state.checking === store.id">Checking…</t><t t-else="">Check store now</t>
+                    </button>
+                </div>
+            </header>
+            <div class="o_relay_body" t-att-class="{ o_relay_has_selection: state.selectedId }">
+                <section class="o_relay_queue" aria-label="Orders that need review">
+                    <div class="o_relay_filters">
+                        <input type="search" class="form-control" placeholder="Order, SKU or sale" aria-label="Search the queue"
+                               t-model="state.search" t-on-input="onSearch"/>
+                        <select class="form-select" aria-label="Filter by reason" t-model="state.issue" t-on-change="loadQueue">
+                            <option value="">All reasons</option>
+                            <option t-foreach="state.workspace.issues" t-as="issue" t-key="issue.code" t-att-value="issue.code"
+                                    t-esc="issue.label + ' (' + issue.count + ')'"/>
+                        </select>
+                    </div>
+                    <ul t-if="state.workspace.orders.length" class="o_relay_list">
+                        <li t-foreach="state.workspace.orders" t-as="order" t-key="order.id">
+                            <button type="button" class="o_relay_card" t-att-aria-current="order.id === state.selectedId ? 'true' : undefined"
+                                    t-att-data-order="order.title" t-on-click="() => this.select(order.id)">
+                                <span class="o_relay_card_top">
+                                    <strong t-esc="order.title"/>
+                                    <span class="small text-muted" t-att-title="fullTime(order.since)" t-esc="relativeTime(order.since)"/>
+                                </span>
+                                <span class="o_relay_reason" t-esc="order.issue_label"/>
+                                <span class="small" t-esc="order.next_action"/>
+                                <span t-if="order.fix_requested" class="small fw-bold">Mapping requested</span>
+                            </button>
+                        </li>
+                    </ul>
+                    <p t-if="state.workspace.matching > state.workspace.orders.length" class="small text-muted px-3">
+                        Showing the oldest <t t-esc="state.workspace.orders.length"/> of <t t-esc="state.workspace.matching"/>.
+                    </p>
+                    <div t-if="!state.workspace.orders.length" class="o_relay_empty">
+                        <t t-if="state.search or state.issue">
+                            <h3>No match</h3>
+                            <button type="button" class="btn btn-secondary" t-on-click="clearFilters">Clear filters</button>
+                        </t>
+                        <t t-else="">
+                            <h3>Nothing needs review</h3>
+                            <p>Imported orders are in fulfillment or completed.</p>
+                        </t>
+                    </div>
+                </section>
+                <section class="o_relay_detail" aria-label="Selected order" tabindex="-1" t-ref="detail">
+                    <ExceptionDetail t-if="state.detail" t-key="state.detail.id" order="state.detail" preview="state.preview" notice="state.notice"
+                                     busy="state.busy" run.bind="run" close.bind="closeDetail"/>
+                    <div t-elif="state.selectedId" class="o_relay_empty" role="status">Loading order…</div>
+                    <div t-elif="state.workspace.orders.length" class="o_relay_empty">
+                        <h3>Select an order</h3>
+                        <p>See why it stopped, what both systems hold, and the next step.</p>
+                    </div>
+                </section>
+            </div>
+        </t>
+    </Layout>
+</t>
+
+<t t-name="order_relay.ExceptionDetail">
+    <article t-att-aria-busy="props.busy ? 'true' : 'false'">
+        <button type="button" class="btn btn-link o_relay_back px-0" t-on-click="props.close">Back to queue</button>
+        <div class="o_relay_title">
+            <div>
+                <h2>Store order <t t-esc="order.title"/></h2>
+                <p class="text-muted mb-0">
+                    <t t-esc="order.store"/>, <t t-esc="total"/>, store status <b t-esc="order.source_status or 'unknown'"/>
+                </p>
+            </div>
+            <span class="o_relay_state" t-esc="order.state_label"/>
+        </div>
+
+        <div t-if="props.notice" class="alert mb-3" t-att-class="noticeClass(props.notice.status)" role="status" t-esc="props.notice.message"/>
+
+        <div t-if="order.issue" class="o_relay_issue">
+            <h3 t-esc="order.issue_label"/>
+            <p t-esc="order.detail"/>
+            <p class="mb-0"><b>Next:</b> <t t-esc="order.next_action"/></p>
+            <p t-if="order.fix_requested_by" class="mb-0 mt-2 small">
+                Mapping requested by <t t-esc="order.fix_requested_by"/><t t-if="order.fix_note">: <t t-esc="order.fix_note"/></t>
+            </p>
+        </div>
+
+        <div class="o_relay_table_wrap" tabindex="0" role="region" aria-label="Quantities">
+            <table class="table o_relay_table">
+                <caption>
+                    <t t-if="props.preview">Proposed result in <t t-esc="order.warehouse"/>. Nothing has changed yet.</t>
+                    <t t-else="">Quantities in the store and in <t t-esc="order.warehouse"/></t>
+                </caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Product</th>
+                        <th scope="col" class="text-end">Store order</th>
+                        <t t-if="order.sale">
+                            <th scope="col" class="text-end">Odoo sale</th>
+                            <th scope="col" class="text-end">Reserved</th>
+                            <th scope="col" class="text-end">Delivered</th>
+                        </t>
+                        <th scope="col" class="text-end">Free now</th>
+                        <th t-if="props.preview" scope="col" class="text-end o_relay_proposed">Free after import</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr t-foreach="order.lines" t-as="line" t-key="line.id">
+                        <th scope="row">
+                            <span t-esc="line.name"/>
+                            <span class="d-block small text-muted fw-normal" t-esc="line.sku or 'No SKU'"/>
+                            <span t-if="!line.product" class="o_relay_unmapped">Not mapped to an Odoo product</span>
+                            <form t-if="!line.product and order.actions.map" class="o_relay_map" t-on-submit.prevent="() => this.mapProduct(line)">
+                                <RecordSelector resModel="'product.product'" resId="state.mapping[line.id] or false"
+                                                domain="[['is_storable', '=', true]]" placeholder="'Choose the Odoo product'"
+                                                fieldString="'Odoo product'"
+                                                update="(id) => state.mapping[line.id] = id"/>
+                                <button type="submit" class="btn btn-primary" t-att-disabled="props.busy or !state.mapping[line.id]">Save mapping</button>
+                            </form>
+                        </th>
+                        <td class="text-end" t-esc="quantity(line.quantity)"/>
+                        <t t-if="order.sale">
+                            <td class="text-end" t-esc="quantity(line.ordered)"/>
+                            <td class="text-end" t-esc="quantity(line.reserved)"/>
+                            <td class="text-end" t-esc="quantity(line.delivered)"/>
+                        </t>
+                        <td class="text-end" t-esc="line.product ? quantity(line.free) : 'n/a'"/>
+                        <td t-if="props.preview" class="text-end o_relay_proposed" t-esc="quantity(freeAfter(line))"/>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <form t-if="order.issue === 'customer_unmapped' and order.actions.map" class="o_relay_map mb-3"
+              t-on-submit.prevent="() => props.run('action_map_customer', [state.partnerId])">
+            <RecordSelector resModel="'res.partner'" resId="state.partnerId" placeholder="'Choose the Odoo contact'"
+                            fieldString="'Odoo contact'" update="(id) => state.partnerId = id"/>
+            <button type="submit" class="btn btn-primary" t-att-disabled="props.busy or !state.partnerId">Save mapping</button>
+        </form>
+
+        <div t-if="props.preview" class="o_relay_approval">
+            <p>
+                Approving creates and confirms <b>one Odoo sale</b> for <t t-esc="total"/> and reserves the stock.
+                The store is read again first; if anything changed, nothing is imported.
+            </p>
+            <div class="o_relay_map">
+                <input type="text" class="form-control" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for approval" t-model="state.text"/>
+                <button type="button" class="btn btn-primary" t-att-disabled="props.busy" t-on-click="approve">Approve import</button>
+            </div>
+        </div>
+
+        <div class="o_relay_actions">
+            <button t-if="order.actions.preview and !props.preview" type="button" class="btn btn-primary" t-att-disabled="props.busy"
+                    t-on-click="() => props.run('action_preview')">Preview import</button>
+            <button t-if="order.actions.link_sale" type="button" class="btn btn-primary" t-att-disabled="props.busy"
+                    t-on-click="() => props.run('action_link_sale')">Link existing sale</button>
+            <button t-if="order.actions.retry_store_update" type="button" class="btn btn-primary" t-att-disabled="props.busy"
+                    t-on-click="() => props.run('action_retry_store_update')">Retry store update</button>
+            <button t-if="order.actions.request_fix" type="button" class="btn btn-secondary" t-att-disabled="props.busy"
+                    t-on-click="() => this.openForm('request')">Request mapping</button>
+            <button t-if="order.actions.check" type="button" class="btn btn-secondary" t-att-disabled="props.busy"
+                    t-on-click="() => props.run('action_check')">Check again</button>
+            <button t-if="order.actions.close" type="button" class="btn btn-secondary" t-att-disabled="props.busy"
+                    t-on-click="() => this.openForm('close')">Close order</button>
+        </div>
+        <form t-if="state.form" class="o_relay_form" t-on-submit="submitForm">
+            <label for="o_relay_text" class="form-label">
+                <t t-if="state.form === 'close'">Why does this order need no further work? The sale, stock and store stay as they are.</t>
+                <t t-else="">Note for the supervisor (optional)</t>
+            </label>
+            <div class="o_relay_map">
+                <input id="o_relay_text" type="text" class="form-control" maxlength="200" t-att-required="state.form === 'close'" t-model="state.text"/>
+                <button type="submit" class="btn btn-primary"><t t-if="state.form === 'close'">Close order</t><t t-else="">Send request</t></button>
+                <button type="button" class="btn btn-secondary" t-on-click="() => this.openForm(null)">Cancel</button>
+            </div>
+        </form>
+
+        <dl class="o_relay_links">
+            <div>
+                <dt>Store</dt>
+                <dd><a t-if="order.store_url" t-att-href="order.store_url" target="_blank" rel="noopener noreferrer">Order <t t-esc="order.title"/> in WooCommerce</a><t t-else="" t-esc="order.title"/></dd>
+            </div>
+            <div>
+                <dt>Sale</dt>
+                <dd>
+                    <a t-if="order.sale and order.sale.can_open" href="#" t-on-click.prevent="() => this.open('sale.order', order.sale.id)" t-esc="order.sale.name"/>
+                    <t t-elif="order.sale" t-esc="order.sale.name"/>
+                    <t t-else="">None yet</t>
+                </dd>
+            </div>
+            <div>
+                <dt>Transfer</dt>
+                <dd>
+                    <t t-foreach="order.transfers" t-as="transfer" t-key="transfer.id">
+                        <a t-if="order.sale.can_open" href="#" t-on-click.prevent="() => this.open('stock.picking', transfer.id)" t-esc="transfer.name"/>
+                        <t t-else="" t-esc="transfer.name"/> (<t t-esc="transfer.state_label"/>)<t t-if="!transfer_last">, </t>
+                    </t>
+                    <t t-if="!order.transfers.length">None yet</t>
+                </dd>
+            </div>
+        </dl>
+
+        <section aria-label="History">
+            <div class="o_relay_history_head">
+                <h3>History</h3>
+                <button t-if="notificationCount" type="button" class="btn btn-link" t-att-aria-pressed="state.showNotifications ? 'true' : 'false'"
+                        t-on-click="() => state.showNotifications = !state.showNotifications">
+                    <t t-if="state.showNotifications">Hide notifications</t><t t-else="">Show notifications (<t t-esc="notificationCount"/>)</t>
+                </button>
+            </div>
+            <ol class="o_relay_timeline">
+                <li t-foreach="timeline" t-as="entry" t-key="entry.key" t-att-class="'o_relay_' + entry.kind">
+                    <time class="small text-muted" t-att-title="fullTime(entry.at)" t-esc="relativeTime(entry.at)"/>
+                    <span t-esc="entry.text"/>
+                    <span class="small text-muted" t-esc="entry.by"/>
+                </li>
+            </ol>
+            <p t-if="!timeline.length" class="text-muted">No decisions yet.</p>
+        </section>
+    </article>
+</t>
+
+</templates>

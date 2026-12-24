@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """OrderRelay command line: isolated stacks, demo scenarios and verification. Standard library only."""
 import argparse
+import ast
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -20,6 +22,13 @@ WOOCOMMERCE = (
     "https://downloads.wordpress.org/plugin/woocommerce.11.4.1.zip",
     "6070f03b539574e8f74e1fecbe46f310f8319bdc5b75e67f2c080c1f0834b478",
 )
+# Test classes that run side by side, each group in its own copy of one freshly installed database.
+SHARDS = (
+    ("TestServices", "TestImport", "TestWebhook"),
+    ("TestMappingRecovery", "TestOutbound", "TestReconcile", "TestAccess"),
+    ("TestWorkload",),
+    ("TestConcurrency",),  # commits for real, so it never shares a database
+)
 PREFERRED_PORTS = {"demo": (28069, 28080), "test": (28169, 28180)}
 MIN_FREE_MEMORY_MB, MIN_FREE_DISK_GB = 3000, 8
 SERVICES = ("odoo", "store", "store-scheduler", "gateway")
@@ -29,8 +38,11 @@ class Failure(Exception):
     """An expected problem, reported without a traceback."""
 
 
+STARTED = time.monotonic()
+
+
 def say(message):
-    print(f"\033[36m▸\033[0m {message}" if sys.stdout.isatty() else f"> {message}", flush=True)
+    print(f"[{time.monotonic() - STARTED:4.0f}s] {message}", flush=True)
 
 
 def port_is_free(port):
@@ -46,8 +58,9 @@ def port_is_free(port):
 class Stack:
     """One Compose project, unique to this directory and mode, with persisted ports and secrets."""
 
-    def __init__(self, mode):
+    def __init__(self, mode, compose_file="deploy/compose.yml"):
         self.mode = mode
+        self.compose_file = ROOT / compose_file
         self.local = LOCAL / mode
         self.env_file = self.local / "stack.env"
         digest = hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
@@ -101,7 +114,7 @@ class Stack:
         # A minimal environment: COMPOSE_* or DATABASE_URL inherited from another project is ignored.
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "TERM") if k in os.environ}
         command = ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
-                   "-f", str(ROOT / "deploy/compose.yml"), *args]
+                   "-f", str(self.compose_file), *args]
         result = subprocess.run(command, env=env, text=True, input=stdin,
                                 stdin=None if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE if capture else None,
@@ -173,11 +186,12 @@ class Stack:
                 "if (is_wp_error($r)) { WP_CLI::error($r); } }" % ",".join(map(str, seed["webhooks"].values())))
         return {"store": seed, "odoo": summary}
 
-    def start_process(self, *args):
+    def start_process(self, *args, output=None):
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
         return subprocess.Popen(
             ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
-             "-f", str(ROOT / "deploy/compose.yml"), *args], env=env, stdin=subprocess.DEVNULL)
+             "-f", str(self.compose_file), *args], env=env, stdin=subprocess.DEVNULL, stdout=output,
+            stderr=subprocess.STDOUT if output else None)
 
     def odoo_module_installed(self):
         sql = "SELECT 1 FROM ir_module_module WHERE name='order_relay' AND state='installed'"
@@ -186,15 +200,8 @@ class Stack:
         return result.stdout.strip() == "1"
 
     def bootstrap_store(self):
-        settings = self.settings
-        if self.wp("core", "is-installed", capture=True, check=False).returncode:
-            self.wp("core", "install", f"--url=http://127.0.0.1:{settings['STORE_PORT']}", "--title=Paper & Pine",
-                    "--admin_user=store-admin", f"--admin_password={settings['STORE_ADMIN_PASSWORD']}",
-                    "--admin_email=store-admin@example.com", "--skip-email", capture=True)
-            self.wp("rewrite", "structure", "/%postname%/", capture=True)
-        if self.wp("plugin", "is-active", "woocommerce", capture=True, check=False).returncode:
-            self.wp("plugin", "install", f"/cache/{WOOCOMMERCE[0].rsplit('/', 1)[1]}", "--activate", capture=True)
-        output = self.wp("eval-file", "/scripts/bootstrap.php", capture=True).stdout
+        output = self.compose("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "store-cli",
+                              "/scripts/bootstrap.sh", capture=True).stdout
         return json.loads(output.strip().splitlines()[-1])
 
     def live(self, script, *args):
@@ -284,6 +291,8 @@ def demo(args):
     stack = Stack(args.mode)
     started = time.monotonic()
     summary = stack.bring_up()
+    if stack.live("blocked.py"):
+        raise Failure("The walkthrough order could not be prepared")
     versions = summary["store"]["versions"]
     settings = stack.settings
     print(f"""
@@ -314,6 +323,75 @@ def scenario(script):
     return run
 
 
+def discover_tests():
+    """{class: number of test methods}, read from the source so that a skipped file cannot go unnoticed."""
+    found = {}
+    for path in sorted((ROOT / "addons/order_relay/tests").glob("test_*.py")):
+        for node in ast.parse(path.read_text()).body:
+            if isinstance(node, ast.ClassDef):
+                found[node.name] = sum(
+                    isinstance(item, ast.FunctionDef) and item.name.startswith("test_") for item in node.body)
+    return found
+
+
+def unit_tests(args):
+    """Fresh install, then the addon's tests in parallel databases. Fails on any gap in what was run."""
+    discovered = discover_tests()
+    if not discovered or set(discovered) != {name for shard in SHARDS for name in shard}:
+        raise Failure(f"SHARDS does not match the test classes found: {sorted(discovered)}")
+    stack = Stack("unit", "deploy/compose.unit.yml")
+    logs = stack.local / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    stack.env_file.write_text(f"COMPOSE_PROJECT_NAME={stack.project}\n")
+
+    def odoo(database, name, *options):
+        log = (logs / f"{name}.log").open("w")
+        return stack.start_process("run", "--rm", "-T", "odoo", "odoo", "-d", database, "--stop-after-init",
+                                   "--without-demo", "--http-interface=127.0.0.1", *options, output=log)
+
+    def sql(statement):
+        stack.compose("exec", "-T", "db", "psql", "-U", "odoo", "-d", "postgres", "-qc", statement, capture=True)
+
+    reuse = args.reuse and "db" in stack.running()
+    try:
+        if not reuse:
+            stack.compose("down", "--volumes", capture=True)
+            stack.compose("up", "-d", "--wait", "db", capture=True)
+            say("Installing the addon in an empty database, without demo data")
+            if odoo("relay_base", "install", "-i", "order_relay", "--log-level=warn").wait():
+                raise Failure(f"Installation failed:\n{(logs / 'install.log').read_text()[-3000:]}")
+        say(f"Running {sum(discovered.values())} tests in {len(SHARDS)} parallel databases")
+        runs = []
+        for number, shard in enumerate(SHARDS, 1):
+            sql(f"DROP DATABASE IF EXISTS relay_shard_{number} WITH (FORCE)")
+            sql(f"CREATE DATABASE relay_shard_{number} TEMPLATE relay_base")
+            tags = ",".join(f"/order_relay:{name}" for name in shard)
+            runs.append((number, shard, odoo(f"relay_shard_{number}", f"shard-{number}", "-u", "order_relay", "--test-tags", tags)))
+        total, failed = 0, []
+        for number, shard, process in runs:
+            code = process.wait()
+            text = (logs / f"shard-{number}.log").read_text()
+            summary = re.search(r"(\d+) failed, (\d+) error\(s\) of (\d+) tests", text)
+            ran = int(summary[3]) if summary else 0
+            expected = sum(discovered[name] for name in shard)
+            total += ran
+            ok = code == 0 and summary and summary[1] == summary[2] == "0" and ran == expected
+            print(f"  {'ok  ' if ok else 'FAIL'}  {', '.join(shard)}: {ran} of {expected} tests ran")
+            for line in re.findall(r"WORKLOAD .*", text):
+                print(f"        {line}")
+            if not ok:
+                failed.append(number)
+                blocks = re.findall(r"^\S+ \S+ \d+ ERROR .*(?:\n(?!\d{4}-).*)*", text, re.M)
+                print("\n".join(block[-1800:] for block in blocks[:args.show]) or text[-3000:])
+        say(f"{total} tests ran")
+        if failed:
+            raise Failure(f"Failing groups: {failed}. Full logs: {logs}")
+        return total
+    finally:
+        if not args.reuse:
+            stack.compose("--profile", "tools", "down", "--volumes", capture=True, check=False)
+
+
 def stop(args):
     Stack(args.mode).stop()
     print(f"Stopped the {args.mode} stack. Its data is kept; `make demo` starts it again.")
@@ -328,6 +406,10 @@ def main():
         "replay": scenario("replay.py"), "recover": scenario("recover.py"),
     }.items():
         commands.add_parser(name).set_defaults(function=function)
+    test = commands.add_parser("test", help="run the addon's tests in a disposable stack")
+    test.add_argument("--reuse", action="store_true", help="keep the installed database between runs")
+    test.add_argument("--show", type=int, default=5, help="failures to print per group")
+    test.set_defaults(function=unit_tests)
     args = parser.parse_args()
     try:
         args.function(args)

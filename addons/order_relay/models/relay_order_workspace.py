@@ -147,16 +147,16 @@ class RelayOrder(models.Model):
     def _timeline(self):
         """Business history and notifications, newest first."""
         entries = [{
-            "key": f"log-{log.id}", "at": fields.Datetime.to_string(log.create_date), "kind": log.kind,
+            "key": f"log-{log.id}", "rank": (1, log.id), "at": fields.Datetime.to_string(log.create_date), "kind": log.kind,
             "text": log.message, "by": log.actor_id.sudo().name,
         } for log in self.log_ids[:TIMELINE_LIMIT]]
         outcomes = dict(self.env["relay.event"]._fields["outcome"].selection)
         entries += [{
-            "key": f"event-{event.id}", "at": fields.Datetime.to_string(event.received_at), "kind": "notification",
+            "key": f"event-{event.id}", "rank": (0, event.id), "at": fields.Datetime.to_string(event.received_at), "kind": "notification",
             "text": f"{event.topic}: {outcomes.get(event.outcome, 'Queued')}. {event.message or event.last_error or ''}".strip(),
             "by": f"Delivery {event.delivery_id[:12]}",
         } for event in self.event_ids[:TIMELINE_LIMIT]]
-        entries.sort(key=lambda entry: (entry["at"], entry["key"]), reverse=True)
+        entries.sort(key=lambda entry: (entry["at"], entry.pop("rank")), reverse=True)
         return entries[:TIMELINE_LIMIT]
 
     def _available_actions(self):

@@ -126,10 +126,13 @@ services:
       - ./store/mu-plugins/orderrelay-demo.php:/var/www/html/wp-content/mu-plugins/orderrelay-demo.php:ro
       - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
       - ./store/bootstrap.php:/scripts/bootstrap.php:ro
+      - ./store/bootstrap.sh:/scripts/bootstrap.sh:ro
       - ${ORDERRELAY_CACHE}:/cache:ro
     environment:
       <<: *store-env
       HOME: /tmp
+      STORE_PORT: ${STORE_PORT}
+      STORE_ADMIN_PASSWORD: ${STORE_ADMIN_PASSWORD}
       RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
       RELAY_WEBHOOK_SECRET: ${RELAY_WEBHOOK_SECRET}
       RELAY_API_KEY: ${RELAY_API_KEY}

@@ -132,10 +132,22 @@ class RelayStore(models.Model):
             if user._is_superuser() or user.has_group("base.group_system"):
                 raise ValidationError(self.env._("The integration user must not be an administrator."))
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        stores = super().create(vals_list)
+        stores._forget_entered_secrets()
+        return stores
+
     def write(self, vals):
         if IDENTITY_FIELDS & vals.keys() and self.sudo().order_ids:
             raise UserError(self.env._("The company and code are part of each order's identity and cannot change."))
-        return super().write(vals)
+        result = super().write(vals)
+        self._forget_entered_secrets()
+        return result
+
+    def _forget_entered_secrets(self):
+        """The web client saves and reads back in one request; without this it would be sent the secret again."""
+        self.invalidate_recordset(["new_webhook_secret", "new_api_key", "new_api_secret"])
 
     # -- Server-side boundary -------------------------------------------------------------------
     def _as_engine(self):

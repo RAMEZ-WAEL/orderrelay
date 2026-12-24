@@ -31,7 +31,7 @@ class RelayJobMixin(models.AbstractModel):
     state = fields.Selection(
         [("pending", "Queued"), ("done", "Done"), ("failed", "Needs attention")],
         default="pending", required=True, readonly=True)
-    attempts = fields.Integer(readonly=True)
+    attempts = fields.Integer(default=0, required=True, readonly=True)  # SQL increments it, so never NULL
     next_attempt_at = fields.Datetime(default=fields.Datetime.now, required=True, readonly=True)
     last_error = fields.Char(readonly=True)
 

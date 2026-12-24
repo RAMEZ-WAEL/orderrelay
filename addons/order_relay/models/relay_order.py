@@ -126,7 +126,9 @@ class RelayOrder(models.Model):
 
     sale_order_id = fields.Many2one(
         "sale.order", readonly=True, check_company=True, ondelete="restrict", string="Odoo sale")
-    picking_ids = fields.Many2many("stock.picking", compute="_compute_picking_ids", string="Transfers")
+    picking_ids = fields.Many2many(
+        "stock.picking", compute="_compute_picking_ids", compute_sudo=True, string="Transfers",
+        groups="stock.group_stock_user")
     event_ids = fields.One2many("relay.event", "order_id", readonly=True)
     log_ids = fields.One2many("relay.log", "order_id", readonly=True)
     outbound_ids = fields.One2many("relay.outbound", "order_id", readonly=True)
@@ -150,11 +152,8 @@ class RelayOrder(models.Model):
 
     @api.depends("sale_order_id")
     def _compute_picking_ids(self):
-        # With the reader's own rights: a viewer without Inventory access sees counts, not records.
         for order in self:
-            sale = order.sale_order_id
-            can_read = sale.has_access("read") and self.env["stock.picking"].has_access("read")
-            order.picking_ids = sale.picking_ids if can_read else False
+            order.picking_ids = order.sale_order_id.picking_ids
 
     # -- Identity and locking -------------------------------------------------------------------
     @api.model
@@ -176,11 +175,11 @@ class RelayOrder(models.Model):
             ON CONFLICT (store_id, external_id) DO NOTHING
             """,
             store=store.id, company=store.company_id.id, external=external_id, uid=self.env.uid,
-        ))
+        ), log_exceptions=False)  # losing a race is routine, not an error to report
         self.env.cr.execute(SQL(
             "SELECT id FROM relay_order WHERE store_id = %s AND external_id = %s FOR UPDATE",
             store.id, external_id,
-        ))
+        ), log_exceptions=False)
         order = self.browse(self.env.cr.fetchone()[0])
         order.invalidate_recordset()
         return order
@@ -188,7 +187,8 @@ class RelayOrder(models.Model):
     def _lock(self):
         self.ensure_one()
         self.flush_recordset()
-        self.env.cr.execute(SQL("SELECT id FROM relay_order WHERE id = %s FOR UPDATE", self.id))
+        self.env.cr.execute(
+            SQL("SELECT id FROM relay_order WHERE id = %s FOR UPDATE", self.id), log_exceptions=False)
         self.invalidate_recordset()
         return self
 
@@ -211,12 +211,12 @@ class RelayOrder(models.Model):
         if order.closed_by_id:
             if source.fingerprint == order.fingerprint:
                 return "no_change", f"Closed by {order.closed_by_id.name}"
-            trigger = "scan"  # a person decided about this order, so a person must decide again
+            trigger = "check"  # a person decided about this order, so a person must decide again
         assessment = order._assess(source)
         if assessment.decision == "import":
             if trigger == "webhook":
                 return order._import(source, assessment)
-            if self.env["relay.event"].search_count([
+            if trigger == "scan" and self.env["relay.event"].search_count([
                     ("store_id", "=", store.id), ("external_id", "=", external_id), ("state", "=", "pending")], limit=1):
                 return "waiting", "A notification for this order is about to be processed"
             detail = (

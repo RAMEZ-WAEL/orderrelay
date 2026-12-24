@@ -1,0 +1,23 @@
+# Disposable stack for the addon's own tests. The database lives in memory and disappears with it.
+name: ${COMPOSE_PROJECT_NAME:?run through tools/orderrelay.py}
+services:
+  db:
+    image: postgres:17.12-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    environment: {POSTGRES_USER: odoo, POSTGRES_PASSWORD: odoo, POSTGRES_DB: postgres}
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    tmpfs: [/var/lib/postgresql/data]
+    networks: [unit]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U odoo -d postgres]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+  odoo:
+    image: odoo:19.0-20261215@sha256:0b0bac1f55c6d36fbad228601eba490ba7ac819d8e08eb8c25221675ebc10de7
+    profiles: [tools]
+    environment: {HOST: db, USER: odoo, PASSWORD: odoo}
+    volumes: ["../addons:/mnt/extra-addons:ro"]
+    networks: [unit]
+    mem_limit: 1500m
+networks:
+  unit: {internal: true}
