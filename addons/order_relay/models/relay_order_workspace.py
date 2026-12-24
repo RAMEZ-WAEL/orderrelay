@@ -10,6 +10,13 @@ from .relay_store import GROUP_OPERATOR, GROUP_SUPERVISOR, authorize
 QUEUE_LIMIT = 40
 TIMELINE_LIMIT = 60
 
+# What kind of trouble a problem means, so that the queue can be scanned. Everything else only blocks an import.
+SEVERITY = {
+    **dict.fromkeys(["source_missing", "source_invalid", "store_unreachable", "internal_error"], "error"),
+    **dict.fromkeys(["status_conflict", "source_changed", "completed_early", "delivery_mismatch", "outbound_failed"], "conflict"),
+    "missing": "ready",
+}
+
 
 class RelayOrder(models.Model):
     """Everything the Order Exceptions screen may ask for.
@@ -32,6 +39,7 @@ class RelayOrder(models.Model):
         self.check_access("read")
         domain = Domain("issue_code", "!=", False)
         review_count = self.search_count(domain)
+        oldest = self.search(domain, limit=1, order="issue_since, id")
         # An order with two problems is found under both, so these can add up to more than the orders waiting.
         groups = dict(self.env["relay.issue"]._read_group([], ["code"], ["__count"]))
         if issue in PRIORITY:
@@ -52,8 +60,12 @@ class RelayOrder(models.Model):
             "orders": [order._queue_card() for order in orders],
             "matching": self.search_count(domain),
             "issues": [
-                {"code": code, "label": label, "count": groups[code]} for code, label in ISSUES if groups.get(code)],
+                {"code": code, "label": label, "count": groups.get(code, 0)}
+                for code, label in ISSUES if groups.get(code) or code == issue],
             "review_count": review_count,
+            "oldest": {
+                "id": oldest.id, "title": f"#{oldest.number or oldest.external_id}",
+                "since": fields.Datetime.to_string(oldest.issue_since)} if oldest else None,
             "progress": [
                 {"label": label, "count": self.search_count(domain_), "domain": domain_} for label, domain_ in progress],
             "stores": [self._store_card(store) for store in self.env["relay.store"].search([])],
@@ -66,8 +78,11 @@ class RelayOrder(models.Model):
             "id": self.id,
             "title": f"#{self.number or self.external_id}",
             "store": self.store_id.name,
+            "total": self.source_total,
+            "currency": self.source_currency or self.currency_id.name,
             "issue": self.issue_code,
             "issue_label": dict(ISSUES).get(self.issue_code, ""),
+            "severity": SEVERITY.get(self.issue_code, "blocked") if self.issue_code else "",
             "detail": self.issue_detail or "",
             "since": fields.Datetime.to_string(self.issue_since),
             "next_action": self.next_action,
@@ -77,17 +92,24 @@ class RelayOrder(models.Model):
 
     @api.model
     def _store_card(self, store):
-        scan = self.env["relay.scan"].search([("store_id", "=", store.id)], limit=1)
+        Scan = self.env["relay.scan"]
+        scan = Scan.search([("store_id", "=", store.id)], limit=1)
+        # A failed or running check says nothing about how old the last complete comparison is.
+        last_done = scan if scan.state == "done" else Scan.search([("store_id", "=", store.id), ("state", "=", "done")], limit=1)
         return {
             "id": store.id,
             "name": store.name,
+            "has_credentials": store.has_credentials,
+            "can_configure": store.has_access("write"),
+            "last_done_at": fields.Datetime.to_string(last_done.finished_at),
             "scan": {
                 "id": scan.id,
                 "state": scan.state,
                 "error": scan.last_error or "",
+                "started_at": fields.Datetime.to_string(scan.create_date),
                 "finished_at": fields.Datetime.to_string(scan.finished_at),
                 "seen": scan.seen_count,
-                "flagged": len(scan.flagged_order_ids),
+                "flagged": scan.flagged_order_ids.ids,
             } if scan else None,
         }
 
@@ -103,14 +125,13 @@ class RelayOrder(models.Model):
             **self._queue_card(),
             "issues": [{
                 "code": issue.code, "label": dict(ISSUES)[issue.code], "detail": issue.detail,
+                "severity": SEVERITY.get(issue.code, "blocked"),
                 "next_action": issue.next_action, "since": fields.Datetime.to_string(issue.since),
             } for issue in self.issue_ids._by_priority()],
             "state": self.state,
             "state_label": dict(self._fields["state"].selection)[self.state],
             "source_status": self.source_status or "",
             "source_modified_at": fields.Datetime.to_string(self.source_modified_at),
-            "total": self.source_total,
-            "currency": self.source_currency or self.currency_id.name,
             "store_url": f"{self.store_id.admin_url.rstrip('/')}/wp-admin/admin.php?page=wc-orders&action=edit&id={self.external_id}"
             if self.store_id.admin_url else "",
             "sale": {"id": sale.id, "name": sale.sudo().name, "can_open": sale.has_access("read")} if sale else None,
@@ -139,6 +160,7 @@ class RelayOrder(models.Model):
                 "sku": line.sku or "",
                 "name": line.name or "",
                 "quantity": line.quantity,
+                "product_id": product.id,
                 "product": product.display_name if product else "",
                 "ordered": sum(sale_lines.mapped("product_uom_qty")),
                 "reserved": sum(open_moves.mapped("quantity")),
@@ -298,7 +320,7 @@ class RelayOrder(models.Model):
         def work(order):
             order.line_ids.browse(line.id).product_id = mapping.product_id
             order._log(f"Mapped {line.sku or line.name} to {mapping.product_id.display_name}", "person")
-            return "mapped", "Mapping saved. Preview the import to continue."
+            return order._after_mapping()
         return self._guarded(GROUP_SUPERVISOR, work)
 
     def action_map_customer(self, partner_id):
@@ -313,8 +335,16 @@ class RelayOrder(models.Model):
             self.env["relay.customer.map"].create({
                 "store_id": self.store_id.id, "external_customer_id": source.customer_id, "partner_id": partner.id})
             order._log(f"Mapped store customer {source.customer_id} to an Odoo contact", "person")
-            return "mapped", "Mapping saved. Preview the import to continue."
+            return order._after_mapping()
         return self._guarded(GROUP_SUPERVISOR, work)
+
+    def _after_mapping(self):
+        """Look at the order again, so the solved problem is gone and only what is still open is shown."""
+        try:
+            self._synchronize(self.store_id, self.external_id, "check")
+        except (StoreError, UserError):  # nothing was written yet; the mapping is right either way
+            return "mapped", "Mapping saved. The store could not be read, so preview the import later."
+        return "mapped", " ".join(filter(None, ["Mapping saved.", self.next_action]))
 
     def action_link_sale(self):
         """Adopt an existing sale, but only if it already asks for exactly what the store asks for."""

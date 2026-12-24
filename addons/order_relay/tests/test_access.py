@@ -168,6 +168,14 @@ class TestAccess(RelayCase):
         self.assertNotIn("picking_ids", order.with_user(self.viewer).fields_get())
         self.assertTrue(order.with_user(self.operator).picking_ids)
 
+    def test_only_administrators_are_sent_to_the_store_settings(self):
+        admin = self.env.ref("base.user_admin")
+        admin.company_ids += self.company
+        for user, allowed in ((self.viewer, False), (self.supervisor, False), (admin, True)):
+            orders = self.env["relay.order"].with_user(user).with_context(allowed_company_ids=self.company.ids)
+            [store] = orders.get_workspace()["stores"]
+            self.assertEqual((store["name"], store["can_configure"]), (self.store.name, allowed))
+
     def test_viewer_can_search_by_sale_number(self):
         """The queue shows the sale's number to viewers, so searching must not need access to sales."""
         order = self.import_order()
