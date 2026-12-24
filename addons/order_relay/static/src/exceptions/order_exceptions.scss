@@ -216,7 +216,9 @@
 
 @include media-breakpoint-down(md) {
     // One thing at a time, and the page scrolls as a whole: the queue with its header, or one order.
-    .o_relay_frame { height: auto; }
+    .o_relay_frame { height: auto; background-color: $o-view-background-color; } // to the end of a long order
+    // Odoo's bar comes back over the page when the reader scrolls up. Here it would cover the actions and the filters.
+    .o_action:has(.o_relay) .o_control_panel.o_mobile_sticky { position: static; }
     .o_relay_body { display: block; }
     .o_relay_queue { border-inline-end: 0; overflow: visible; }
     .o_relay_detail { display: none; overflow: visible; padding: .5rem 1rem 3rem; }

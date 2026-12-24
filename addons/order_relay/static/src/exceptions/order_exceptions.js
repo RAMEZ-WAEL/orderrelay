@@ -154,7 +154,11 @@ export class OrderExceptions extends Component {
             return;
         }
         // Move the reading position with the selection, for keyboard and screen reader users.
-        focusSoon(() => this.detailRef.el);
+        focusSoon(() => {
+            const section = this.detailRef.el;
+            section?.scrollTo(0, 0); // wide screens keep the position of the order before
+            return section;
+        });
     }
 
     /** Read the open order again. Someone else, or a check, may have solved it in the meantime. */

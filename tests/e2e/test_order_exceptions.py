@@ -402,6 +402,14 @@ def test_arrow_keys_move_through_the_queue(sign_in, store, operator_api, new_pro
     expect(cards.nth(1)).to_have_attribute("aria-current", "true")
 
 
+def assert_not_covered(locator):
+    """On the screen, and nothing lies over it. Playwright's own viewport check does not notice what covers an element."""
+    assert locator.evaluate("""(element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }"""), f"{locator} is covered or outside the screen"
+
+
 def test_long_queue_keeps_the_order_in_view(sign_in):
     """The queue scrolls on its own, so an order opened far down is not shown above the visible part."""
     page = sign_in("viewer", height=500)
@@ -411,6 +419,21 @@ def test_long_queue_keeps_the_order_in_view(sign_in):
     cards.last.click()
     expect(page.get_by_role("region", name="Selected order").get_by_role("heading", level=2)).to_be_in_viewport()
     expect(page.get_by_role("button", name="Refresh")).to_be_in_viewport()
+
+    # On a phone the page scrolls as a whole. The order starts at its top, and its actions stay on top while scrolling.
+    page = sign_in("operator", width=390, height=500)
+    page.goto(SCREEN)
+    cards = page.locator(".o_relay_card")
+    cards.last.click()
+    detail = page.get_by_role("region", name="Selected order")
+    expect(detail).to_be_focused()
+    assert_not_covered(detail.get_by_role("button", name="Back to queue"))
+    assert_not_covered(detail.get_by_role("heading", level=2))
+    page.mouse.move(200, 300)
+    for distance in (400, -60):  # Odoo brings its own bar back when the reader scrolls up
+        page.mouse.wheel(0, distance)
+        page.wait_for_timeout(500)
+        assert_not_covered(detail.locator(".o_relay_bar").get_by_role("button").first)
 
 
 def test_order_form_shows_all_problems_and_leads_to_the_review(sign_in, store, operator_api, new_product):
