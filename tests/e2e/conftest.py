@@ -37,7 +37,7 @@ def sign_in(browser):
         page.on("console", lambda m: problems.append(f"{login}: {m.text}") if m.type == "error" else None)
         page.goto(f"{ODOO_URL}/web/login")
         page.get_by_label("Email").fill(login)
-        page.get_by_label("Password").fill(os.environ["PERSONA_PASSWORD"])
+        page.get_by_label("Password").fill(os.environ["ODOO_ADMIN_PASSWORD" if login == "admin" else "PERSONA_PASSWORD"])
         page.get_by_role("button", name="Log in", exact=True).click()
         page.wait_for_selector(".o_web_client")
         return page
