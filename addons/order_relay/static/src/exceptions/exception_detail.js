@@ -86,7 +86,7 @@ export class ExceptionDetail extends Component {
     get waitingFor() {
         const { actions } = this.order;
         if (!Object.values(actions).some(Boolean)) {
-            return _t("Your role can look at orders. An operator or a supervisor can act on this one.");
+            return _t("You can view orders but not change them. Ask an operator or a supervisor.");
         }
         if (actions.map || actions.link_sale || actions.close) {
             return "";
@@ -160,10 +160,10 @@ export class ExceptionDetail extends Component {
         }
     }
 
-    /** Run an action, then continue reading at the top, where the result is shown. */
+    /** Run an action, then continue at the top, where the result is shown, or in the form that was refused. */
     async run(method, args) {
         const done = await this.props.run(method, args);
-        this.focusTitle();
+        focusSoon(() => (!done && this.barRef.el?.querySelector("input")) || this.titleRef.el);
         return done;
     }
 

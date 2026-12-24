@@ -124,7 +124,7 @@
 .o_relay_facts {
     display: flex;
     flex-wrap: wrap;
-    margin: .125rem 0 0;
+    margin: .125rem 0 .25rem;
     padding: 0;
     list-style: none;
     li:not(:last-child)::after { content: "·"; margin-inline: .5rem; }
@@ -135,14 +135,14 @@
     top: -1rem; // against the padding of the scrolling section
     z-index: 2;
     margin-inline: -.25rem;
-    padding: .75rem .25rem;
+    padding: .5rem .25rem;
     background-color: $o-view-background-color;
     &, form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
     form { flex: 1; }
     label { flex-basis: 100%; }
     input { flex: 1 1 12rem; max-width: 30rem; }
 }
-.o_relay_steps { margin: .25rem 0 1rem; }
+.o_relay_steps { margin: .5rem 0 1rem; }
 .o_relay_step {
     padding: .75rem 1rem;
     border-inline-start: 4px solid var(--relay-tone);

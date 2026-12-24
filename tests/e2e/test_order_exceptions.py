@@ -49,6 +49,9 @@ def test_operator_recovers_a_missed_order(sign_in, store_admin, store, operator_
 
     page = sign_in("operator")
     page.goto(SCREEN)
+    # The queue shows the oldest orders first, and earlier runs may have left more than one page of them.
+    page.get_by_role("searchbox", name="Search the queue").fill(order["number"])
+    expect(page.get_by_text("No match")).to_be_visible()
     page.get_by_role("button", name="Check store now").click()
     expect(page.locator(f"[data-order='#{order['number']}']")).to_be_visible(timeout=45_000)
     detail = open_order(page, order)
@@ -308,14 +311,13 @@ def test_several_problems_are_solved_one_after_the_other(sign_in, store, operato
 
 def test_existing_sale_is_linked_and_a_stopped_store_update_retried(sign_in, store, operator_api, new_product):
     product = new_product("Drawing Ink")
-    order = store.order([(product["external"], 2)], meta_data=[{"key": "_orderrelay_drop_notification", "value": "yes"}])
+    order = store.order([(product["external"], 2)], status="pending")  # not paid yet, so nothing is imported
     buyer = operator_api.search_read("relay.customer.map", [("external_customer_id", "=", str(order["customer_id"]))], ["partner_id"])[0]
     sale = operator_api("sale.order", "create", {
         "partner_id": buyer["partner_id"][0], "client_order_ref": f"PINE-{order['id']}",
         "order_line": [(0, 0, {"product_id": product["id"], "product_uom_qty": 2, "price_unit": 12.5})]})
     operator_api("sale.order", "action_confirm", [sale])
-    connection = operator_api.search_read("relay.store", [("code", "=", "PINE")], ["id"])[0]["id"]
-    operator_api("relay.store", "action_check_now", [connection])
+    store.call("PUT", f"/orders/{order['id']}", json={"status": "processing"})
     wait_for("the review", lambda: (binding(operator_api, order) or {}).get("issue_code") == "existing_sale")
     expect(open_order(sign_in("operator"), order)).to_contain_text("Only a supervisor can link a sale")
     page = sign_in("supervisor")
@@ -354,7 +356,7 @@ def test_refused_and_overtaken_actions(sign_in, store, operator_api, new_product
     detail.get_by_role("button", name="Close order").click()
     expect(detail.get_by_role("alert")).to_contain_text("Not done. The store could not be read")
     expect(reason).to_have_value("Sold at the counter")
-    page.keyboard.press("Tab")  # from the title into the form
+    expect(reason).to_be_focused()
     page.keyboard.press("Escape")
     expect(detail.get_by_role("button", name="Close order")).to_be_focused()
     page.unroute("**/action_close*")
@@ -423,7 +425,7 @@ def test_order_form_shows_all_problems_and_leads_to_the_review(sign_in, store, o
     expect(problems).to_contain_text("Customer not mapped")
     page.get_by_role("button", name="Review this order").click()
     expect(page.get_by_role("heading", name=f"Store order #{order['number']}")).to_be_visible()
-    expect(page.get_by_text("Your role can look at orders")).to_be_visible()
+    expect(page.get_by_text("You can view orders but not change them")).to_be_visible()
     page.get_by_role("link", name="Full record").click()
     expect(page.locator(".o_form_view")).to_contain_text(f"#{order['number']}")
 

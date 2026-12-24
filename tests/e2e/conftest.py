@@ -9,6 +9,7 @@ from common import ODOO_URL, STORE_URL, Odoo, Store, new_sku
 
 SHOTS = Path("/evidence/screenshots")
 expect.set_options(timeout=20_000)
+PAGE_LOAD = 120_000  # the first page after an update builds the web client's bundles, and a busy machine is slow
 
 
 @pytest.fixture(scope="session")
@@ -31,6 +32,7 @@ def sign_in(browser):
 
     def open_page(login, width=1440, height=900):
         context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
+        context.set_default_navigation_timeout(PAGE_LOAD)
         contexts.append(context)
         page = context.new_page()
         page.on("pageerror", lambda error: problems.append(f"{login}: {error}"))
@@ -39,7 +41,7 @@ def sign_in(browser):
         page.get_by_label("Email").fill(login)
         page.get_by_label("Password").fill(os.environ["ODOO_ADMIN_PASSWORD" if login == "admin" else "PERSONA_PASSWORD"])
         page.get_by_role("button", name="Log in", exact=True).click()
-        page.wait_for_selector(".o_web_client")
+        page.wait_for_selector(".o_web_client", timeout=PAGE_LOAD)
         return page
 
     yield open_page
@@ -52,6 +54,7 @@ def sign_in(browser):
 def store_admin(browser):
     """A page signed in to the store's own administration."""
     context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.set_default_navigation_timeout(PAGE_LOAD)
     page = context.new_page()
     page.goto(f"{STORE_URL}/wp-login.php")
     page.locator("#user_login").fill("store-admin")

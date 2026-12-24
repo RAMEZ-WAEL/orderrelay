@@ -173,7 +173,7 @@ export class OrderExceptions extends Component {
                 this.state.notice = { status: "no_change", message: _t("Solved in the meantime. This order no longer needs review.") };
             }
         } catch (error) {
-            this.state.notice = { status: "error", message: this.explain(error) };
+            this.state.notice = { status: "unread", message: _t("This order could not be refreshed. %s", this.explain(error)) };
         }
     }
 
@@ -274,6 +274,9 @@ export class OrderExceptions extends Component {
         try {
             await this.orm.call("relay.store", "action_check_now", [[store.id]]);
             await this.loadQueue({ silent: true });
+            if (!this.state.workspace.stores.some(isChecking)) {
+                this.reloadDetail(); // it already ended
+            }
         } catch (error) {
             this.notification.add(this.explain(error), { type: "danger", title: _t("The check could not be started") });
         } finally {
