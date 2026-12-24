@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""OrderRelay command line: isolated stacks, demo scenarios and verification. Standard library only."""
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCAL = ROOT / ".local"
+CACHE = LOCAL / "cache"
+WOOCOMMERCE = (
+    "https://downloads.wordpress.org/plugin/woocommerce.11.4.1.zip",
+    "6070f03b539574e8f74e1fecbe46f310f8319bdc5b75e67f2c080c1f0834b478",
+)
+PREFERRED_PORTS = {"demo": (28069, 28080), "test": (28169, 28180)}
+MIN_FREE_MEMORY_MB, MIN_FREE_DISK_GB = 3000, 8
+SERVICES = ("odoo", "store", "store-scheduler", "gateway")
+
+
+class Failure(Exception):
+    """An expected problem, reported without a traceback."""
+
+
+def say(message):
+    print(f"\033[36m▸\033[0m {message}" if sys.stdout.isatty() else f"> {message}", flush=True)
+
+
+def port_is_free(port):
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+class Stack:
+    """One Compose project, unique to this directory and mode, with persisted ports and secrets."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.local = LOCAL / mode
+        self.env_file = self.local / "stack.env"
+        digest = hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+        self.project = f"orderrelay-{digest}-{mode}"
+
+    # -- configuration -------------------------------------------------------------------------
+    @property
+    def settings(self):
+        if not self.env_file.exists():
+            raise Failure(f"The {self.mode} stack is not set up yet. Run `make demo` first.")
+        lines = self.env_file.read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def configure(self):
+        for folder in (self.local / "tls", self.local / "evidence", CACHE):
+            folder.mkdir(parents=True, exist_ok=True)
+        # Written by the runner container, which has a different user id.
+        (self.local / "evidence").chmod(0o777)
+        if self.env_file.exists():
+            return
+        ports = []
+        for port in PREFERRED_PORTS[self.mode]:
+            while not port_is_free(port) or port in ports:
+                port += 1
+            ports.append(port)
+        token = secrets.token_hex
+        values = {
+            "COMPOSE_PROJECT_NAME": self.project,
+            "ORDERRELAY_MODE": self.mode,
+            "ORDERRELAY_LOCAL": self.local,
+            "ORDERRELAY_CACHE": CACHE,
+            "ODOO_PORT": ports[0],
+            "STORE_PORT": ports[1],
+            "ODOO_DB_PASSWORD": token(16),
+            "STORE_DB_PASSWORD": token(16),
+            "ODOO_ADMIN_PASSWORD": token(8),
+            "STORE_ADMIN_PASSWORD": token(8),
+            "PERSONA_PASSWORD": token(8),
+            "RELAY_INTAKE_KEY": token(16),
+            "RELAY_WEBHOOK_SECRET": token(32),
+            "RELAY_API_KEY": f"ck_{token(20)}",
+            "RELAY_API_SECRET": f"cs_{token(20)}",
+            "TOOLS_API_KEY": f"ck_{token(20)}",
+            "TOOLS_API_SECRET": f"cs_{token(20)}",
+        }
+        self.env_file.touch(mode=0o600)
+        self.env_file.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+
+    # -- docker --------------------------------------------------------------------------------
+    def compose(self, *args, capture=False, check=True, stdin=None):
+        # A minimal environment: COMPOSE_* or DATABASE_URL inherited from another project is ignored.
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "TERM") if k in os.environ}
+        command = ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
+                   "-f", str(ROOT / "deploy/compose.yml"), *args]
+        result = subprocess.run(command, env=env, text=True, input=stdin,
+                                stdin=None if stdin is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if capture else None,
+                                stderr=subprocess.PIPE if capture else None)
+        if check and result.returncode:
+            detail = f"\n{(result.stderr or result.stdout)[-3000:]}" if capture else ""
+            raise Failure(f"docker compose {' '.join(args[:4])} failed ({result.returncode}){detail}")
+        return result
+
+    def running(self):
+        if not self.env_file.exists():
+            return set()
+        out = self.compose("ps", "--status", "running", "--services", capture=True, check=False).stdout
+        return set(out.split())
+
+    def require_running(self):
+        missing = set(SERVICES) - self.running()
+        if missing:
+            raise Failure(f"Not running in the {self.mode} stack: {', '.join(sorted(missing))}. Run `make demo`.")
+
+    def wp(self, *args, capture=False, check=True):
+        return self.compose("run", "--rm", "--no-deps", "-T", "store-cli", "wp", *args, capture=capture, check=check)
+
+    def odoo_shell(self, script, **variables):
+        """Run a repository script in `odoo shell`; variables travel in the program text, not in argv."""
+        program = f"PARAMS = {variables!r}\n" + (ROOT / script).read_text()
+        result = self.compose(
+            "run", "--rm", "--no-deps", "-T", "odoo", "odoo", "shell", "-d", "orderrelay",
+            "--no-http", "--log-level=warn", "--shell-interface=python",
+            stdin=f"exec(compile({program!r}, {script!r}, 'exec'))\n", capture=True)
+        if "Traceback" in result.stderr or "RESULT " not in result.stdout:
+            raise Failure(f"{script} failed:\n{result.stderr[-3000:]}{result.stdout[-500:]}")
+        return json.loads(result.stdout.split("RESULT ", 1)[1].splitlines()[0])
+
+    # -- lifecycle -----------------------------------------------------------------------------
+    def bring_up(self):
+        self.configure()
+        fetch_woocommerce()
+        if not (self.local / "tls/server.key").exists():
+            say("Creating a project-local certificate authority")
+            subprocess.run(
+                ["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                 "-v", f"{ROOT / 'deploy/tls'}:/src:ro", "-v", f"{self.local / 'tls'}:/out",
+                 "--entrypoint", "python3", odoo_image(), "/src/generate.py", "/out"], check=True)
+        say(f"Starting databases and store ({self.project})")
+        self.compose("up", "-d", "--wait", "--quiet-pull", "odoo-db", "store-db", "store")
+        # New volumes belong to root; the web server and the scheduler both write captures as uid 33.
+        self.compose("exec", "-T", "store", "chown", "33:33", "/var/orderrelay/captures")
+        installed = self.odoo_module_installed()
+        say("Updating the Odoo module" if installed else "Installing Odoo with the OrderRelay module")
+        if installed:
+            self.compose("stop", "odoo", capture=True)
+        odoo = self.start_process(
+            "run", "--rm", "--no-deps", "-T", "odoo", "odoo", "-d", "orderrelay",
+            "-u" if installed else "-i", "order_relay", "--without-demo", "--stop-after-init", "--log-level=warn")
+        say("Preparing WordPress and WooCommerce")
+        seed = self.bootstrap_store()
+        if odoo.wait():
+            raise Failure("The Odoo module could not be installed; see the output above.")
+        say("Seeding the Odoo company, warehouse, catalogue and users")
+        summary = self.odoo_shell("deploy/odoo/bootstrap.py", seed=seed, **{
+            key: self.settings[key] for key in (
+                "ODOO_ADMIN_PASSWORD", "PERSONA_PASSWORD", "RELAY_INTAKE_KEY", "RELAY_WEBHOOK_SECRET",
+                "RELAY_API_KEY", "RELAY_API_SECRET", "STORE_PORT")})
+        self.compose("up", "-d", "--wait", *SERVICES)
+        self.compose("exec", "-T", "gateway", "nginx", "-s", "reload", capture=True)
+        say("Confirming the webhook handshake from the store")
+        self.wp("eval", "foreach ([%s] as $id) { $r = (new WC_Webhook($id))->deliver_ping(); "
+                "if (is_wp_error($r)) { WP_CLI::error($r); } }" % ",".join(map(str, seed["webhooks"].values())))
+        return {"store": seed, "odoo": summary}
+
+    def start_process(self, *args):
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
+        return subprocess.Popen(
+            ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
+             "-f", str(ROOT / "deploy/compose.yml"), *args], env=env, stdin=subprocess.DEVNULL)
+
+    def odoo_module_installed(self):
+        sql = "SELECT 1 FROM ir_module_module WHERE name='order_relay' AND state='installed'"
+        result = self.compose("exec", "-T", "odoo-db", "psql", "-U", "odoo", "-d", "orderrelay", "-tAc", sql,
+                              capture=True, check=False)
+        return result.stdout.strip() == "1"
+
+    def bootstrap_store(self):
+        settings = self.settings
+        if self.wp("core", "is-installed", capture=True, check=False).returncode:
+            self.wp("core", "install", f"--url=http://127.0.0.1:{settings['STORE_PORT']}", "--title=Paper & Pine",
+                    "--admin_user=store-admin", f"--admin_password={settings['STORE_ADMIN_PASSWORD']}",
+                    "--admin_email=store-admin@example.com", "--skip-email", capture=True)
+            self.wp("rewrite", "structure", "/%postname%/", capture=True)
+        if self.wp("plugin", "is-active", "woocommerce", capture=True, check=False).returncode:
+            self.wp("plugin", "install", f"/cache/{WOOCOMMERCE[0].rsplit('/', 1)[1]}", "--activate", capture=True)
+        output = self.wp("eval-file", "/scripts/bootstrap.php", capture=True).stdout
+        return json.loads(output.strip().splitlines()[-1])
+
+    def live(self, script, *args):
+        return self.compose("run", "--rm", "--no-deps", "-T", "runner", script, *args, check=False).returncode
+
+    def stop(self):
+        if self.env_file.exists():
+            self.compose("--profile", "tools", "stop")
+
+    def destroy(self):
+        """Remove this stack's containers, volumes and generated files. Never touches another project."""
+        if self.env_file.exists():
+            self.compose("--profile", "tools", "down", "--volumes", "--remove-orphans", capture=True)
+            shutil.rmtree(self.local)
+
+
+def odoo_image():
+    for line in (ROOT / "deploy/compose.yml").read_text().splitlines():
+        if line.strip().startswith("image: odoo:"):
+            return line.split("image:", 1)[1].strip()
+    raise Failure("No Odoo image in deploy/compose.yml")
+
+
+def fetch_woocommerce():
+    url, expected = WOOCOMMERCE
+    target = CACHE / url.rsplit("/", 1)[1]
+    if not target.exists():
+        say("Downloading WooCommerce 11.4.1 from wordpress.org")
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+        partial = target.with_suffix(".part")
+        partial.write_bytes(data)
+        partial.rename(target)
+    if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+        target.unlink()
+        raise Failure("The WooCommerce archive does not match its pinned checksum; it was discarded.")
+    target.chmod(0o644)
+
+
+# -- commands ----------------------------------------------------------------------------------
+def doctor(args):
+    problems = []
+
+    def check(label, ok, detail, required=True):
+        print(f"  {'ok  ' if ok else 'FAIL' if required else 'warn'}  {label}: {detail}")
+        if required and not ok:
+            problems.append(label)
+
+    def version(*command):
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    print("OrderRelay environment check (read-only)")
+    check("Python", sys.version_info >= (3, 9), sys.version.split()[0])
+    engine = version("docker", "version", "--format", "{{.Server.Version}}")
+    check("Docker engine", bool(engine), engine or "not reachable")
+    compose = version("docker", "compose", "version", "--short")
+    check("Docker Compose v2", bool(compose), compose or "missing")
+    stack = Stack(args.mode)
+    if stack.env_file.exists():
+        ports, up = [int(stack.settings[k]) for k in ("ODOO_PORT", "STORE_PORT")], bool(stack.running())
+    else:
+        ports, up = PREFERRED_PORTS[args.mode], False
+    for port in ports:
+        free = port_is_free(port)
+        check(f"Port {port}", up or free or not stack.env_file.exists(),
+              "in use by this stack" if up else "free" if free else "busy" if stack.env_file.exists()
+              else "busy, the next free port will be used")
+    try:
+        meminfo = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        available = int(meminfo["MemAvailable"].split()[0]) // 1024
+        check("Available memory", up or available >= MIN_FREE_MEMORY_MB,
+              f"{available} MB (needs {MIN_FREE_MEMORY_MB})", required=False)
+    except (OSError, KeyError):
+        check("Available memory", True, "not measurable on this platform", required=False)
+    disk = shutil.disk_usage(ROOT).free // 2**30
+    check("Free disk", disk >= MIN_FREE_DISK_GB, f"{disk} GB (needs {MIN_FREE_DISK_GB} on first run)")
+    print(f"  info  Compose project: {stack.project}")
+    if problems:
+        raise Failure(f"Not ready: {', '.join(problems)}")
+
+
+def demo(args):
+    stack = Stack(args.mode)
+    started = time.monotonic()
+    summary = stack.bring_up()
+    versions = summary["store"]["versions"]
+    settings = stack.settings
+    print(f"""
+OrderRelay is ready ({time.monotonic() - started:.0f}s)
+  Odoo    http://127.0.0.1:{settings['ODOO_PORT']}/odoo      (Odoo {summary['odoo']['version']})
+  Store   http://127.0.0.1:{settings['STORE_PORT']}/wp-admin  (WooCommerce {versions['woocommerce']}, WordPress {versions['wordpress']})
+  Local-only sign-in details:  make credentials
+  Next:  make replay   or   make recover""")
+
+
+def credentials(args):
+    settings = Stack(args.mode).settings
+    print(f"""Generated for this machine only (stored in {Stack(args.mode).env_file}, mode 0600)
+  Odoo   http://127.0.0.1:{settings['ODOO_PORT']}/odoo
+         viewer | operator | supervisor | warehouse    password {settings['PERSONA_PASSWORD']}
+         admin                                         password {settings['ODOO_ADMIN_PASSWORD']}
+  Store  http://127.0.0.1:{settings['STORE_PORT']}/wp-admin
+         store-admin                                   password {settings['STORE_ADMIN_PASSWORD']}""")
+
+
+def scenario(script):
+    def run(args):
+        stack = Stack(args.mode)
+        stack.require_running()
+        code = stack.live(script)
+        if code:
+            raise Failure(f"{script} reported a divergence (exit {code})")
+    return run
+
+
+def stop(args):
+    Stack(args.mode).stop()
+    print(f"Stopped the {args.mode} stack. Its data is kept; `make demo` starts it again.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=sorted(PREFERRED_PORTS), default=os.environ.get("ORDERRELAY_MODE", "demo"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, function in {
+        "doctor": doctor, "demo": demo, "credentials": credentials, "stop": stop,
+        "replay": scenario("replay.py"), "recover": scenario("recover.py"),
+    }.items():
+        commands.add_parser(name).set_defaults(function=function)
+    args = parser.parse_args()
+    try:
+        args.function(args)
+    except Failure as failure:
+        print(f"\nerror: {failure}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="relay_order_view_search" model="ir.ui.view">
+        <field name="name">relay.order.search</field>
+        <field name="model">relay.order</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="number" filter_domain="['|', ('number', 'ilike', self), ('external_id', '=', self)]"/>
+                <field name="sale_order_id"/>
+                <field name="line_ids" string="SKU" filter_domain="[('line_ids.sku', 'ilike', self)]"/>
+                <field name="store_id"/>
+                <filter name="review" string="Needs review" domain="[('issue_code', '!=', False)]"/>
+                <filter name="fix_requested" string="Mapping requested" domain="[('fix_requested_by', '!=', False)]"/>
+                <separator/>
+                <filter name="open" string="In fulfillment" domain="[('state', '=', 'open')]"/>
+                <filter name="completed" string="Completed" domain="[('state', '=', 'completed')]"/>
+                <separator/>
+                <filter name="by_issue" string="Reason" context="{'group_by': 'issue_code'}"/>
+                <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                <filter name="by_store" string="Store" context="{'group_by': 'store_id'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="relay_order_view_list" model="ir.ui.view">
+        <field name="name">relay.order.list</field>
+        <field name="model">relay.order</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" decoration-warning="issue_code">
+                <field name="number"/>
+                <field name="store_id"/>
+                <field name="state" widget="badge" decoration-success="state == 'completed'" decoration-info="state in ('open', 'delivered')"/>
+                <field name="issue_code"/>
+                <field name="issue_since"/>
+                <field name="next_action" optional="show"/>
+                <field name="sale_order_id"/>
+                <field name="source_status" optional="hide"/>
+                <field name="source_total" optional="show"/>
+                <field name="currency_id" column_invisible="1"/>
+                <field name="company_id" groups="base.group_multi_company" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="relay_order_view_form" model="ir.ui.view">
+        <field name="name">relay.order.form</field>
+        <field name="model">relay.order</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <header><field name="state" widget="statusbar" statusbar_visible="new,open,delivered,completed"/></header>
+                <div class="alert alert-warning mb-0" role="status" invisible="not issue_code">
+                    <strong><field name="issue_code" nolabel="1" class="d-inline"/>.</strong>
+                    <field name="issue_detail" nolabel="1" class="d-inline"/><br/>
+                    <field name="next_action" nolabel="1" class="d-inline"/>
+                </div>
+                <sheet>
+                    <div class="oe_title"><h1><field name="display_name"/></h1></div>
+                    <group>
+                        <group string="Store">
+                            <field name="store_id"/>
+                            <field name="external_id"/>
+                            <field name="source_status"/>
+                            <field name="source_total"/>
+                            <field name="currency_id" invisible="1"/>
+                            <field name="source_modified_at"/>
+                        </group>
+                        <group string="Odoo">
+                            <field name="sale_order_id"/>
+                            <field name="picking_ids" widget="many2many_tags"/>
+                            <field name="last_checked_at"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Lines" name="lines">
+                            <field name="line_ids"><list>
+                                <field name="sku"/><field name="name"/><field name="quantity"/>
+                                <field name="total"/><field name="currency_id" column_invisible="1"/><field name="product_id"/>
+                            </list></field>
+                        </page>
+                        <page string="History" name="history">
+                            <field name="log_ids"><list>
+                                <field name="create_date" string="When"/><field name="kind"/><field name="message"/><field name="actor_id"/>
+                            </list></field>
+                        </page>
+                        <page string="Notifications" name="events">
+                            <field name="event_ids"><list>
+                                <field name="received_at"/><field name="topic"/><field name="delivery_id"/><field name="state"/>
+                                <field name="outcome"/><field name="attempts"/><field name="message"/>
+                            </list></field>
+                        </page>
+                        <page string="Approvals" name="previews">
+                            <field name="preview_ids"><list>
+                                <field name="create_date" string="Previewed"/><field name="requested_by"/><field name="state"/>
+                                <field name="decided_by"/><field name="decided_at"/><field name="reason"/><field name="sale_order_id"/>
+                            </list></field>
+                        </page>
+                        <page string="Store update" name="outbound">
+                            <field name="outbound_ids"><list>
+                                <field name="state"/><field name="attempts"/><field name="message"/><field name="last_error"/><field name="verified_at"/>
+                            </list></field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="relay_order_action" model="ir.actions.act_window">
+        <field name="name">Store Orders</field>
+        <field name="res_model">relay.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_empty_folder">No store orders yet</p>
+            <p>Orders appear here as soon as the store announces them or a check finds them.</p>
+        </field>
+    </record>
+    <record id="relay_exceptions_action" model="ir.actions.client">
+        <field name="name">Order Exceptions</field>
+        <field name="tag">order_relay.exceptions</field>
+        <field name="path">order-exceptions</field>
+    </record>
+</odoo>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- Each queue is also triggered the moment work arrives; the interval only covers restarts. -->
+    <record id="cron_events" model="ir.cron">
+        <field name="name">OrderRelay: process notifications</field>
+        <field name="model_id" ref="model_relay_event"/>
+        <field name="state">code</field>
+        <field name="code">model._drain()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="priority">3</field>
+    </record>
+    <record id="cron_outbound" model="ir.cron">
+        <field name="name">OrderRelay: update stores after delivery</field>
+        <field name="model_id" ref="model_relay_outbound"/>
+        <field name="state">code</field>
+        <field name="code">model._drain()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="priority">3</field>
+    </record>
+    <record id="cron_scans" model="ir.cron">
+        <field name="name">OrderRelay: compare stores with Odoo</field>
+        <field name="model_id" ref="model_relay_scan"/>
+        <field name="state">code</field>
+        <field name="code">model._schedule()</field>
+        <field name="interval_number">5</field>
+        <field name="interval_type">minutes</field>
+        <field name="priority">6</field>
+    </record>
+</odoo>

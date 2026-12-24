@@ -1,0 +1,14 @@
+# Local state, secrets and generated output
+.local/
+__pycache__/
+*.pyc
+.ruff_cache/
+node_modules/
+test-results/
+# Never part of the public project
+PROGRESS.md
+*ODOO_ORDERRELAY*.md
+private/
+release/
+*.zip
+*.log

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Global rules: they also bind the integration users and supervisors of several companies. -->
+    <record id="rule_relay_store_company" model="ir.rule">
+        <field name="name">OrderRelay store: allowed companies</field>
+        <field name="model_id" ref="model_relay_store"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_product_map_company" model="ir.rule">
+        <field name="name">OrderRelay product map: allowed companies</field>
+        <field name="model_id" ref="model_relay_product_map"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_customer_map_company" model="ir.rule">
+        <field name="name">OrderRelay customer map: allowed companies</field>
+        <field name="model_id" ref="model_relay_customer_map"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_order_company" model="ir.rule">
+        <field name="name">OrderRelay order: allowed companies</field>
+        <field name="model_id" ref="model_relay_order"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_order_line_company" model="ir.rule">
+        <field name="name">OrderRelay order line: allowed companies</field>
+        <field name="model_id" ref="model_relay_order_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_event_company" model="ir.rule">
+        <field name="name">OrderRelay event: allowed companies</field>
+        <field name="model_id" ref="model_relay_event"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_outbound_company" model="ir.rule">
+        <field name="name">OrderRelay outbound: allowed companies</field>
+        <field name="model_id" ref="model_relay_outbound"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_scan_company" model="ir.rule">
+        <field name="name">OrderRelay scan: allowed companies</field>
+        <field name="model_id" ref="model_relay_scan"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_preview_company" model="ir.rule">
+        <field name="name">OrderRelay preview: allowed companies</field>
+        <field name="model_id" ref="model_relay_preview"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_relay_log_company" model="ir.rule">
+        <field name="name">OrderRelay log: allowed companies</field>
+        <field name="model_id" ref="model_relay_log"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

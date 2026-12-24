@@ -1,0 +1,192 @@
+# OrderRelay stack. Always start it through `make` / tools/orderrelay.py, which supplies the
+# project name, ports and generated secrets. No service publishes a database port.
+name: ${COMPOSE_PROJECT_NAME:?run through tools/orderrelay.py}
+
+x-odoo: &odoo
+  image: odoo:19.0-20261215@sha256:0b0bac1f55c6d36fbad228601eba490ba7ac819d8e08eb8c25221675ebc10de7
+  environment: &odoo-env
+    HOST: odoo-db
+    USER: odoo
+    PASSWORD: ${ODOO_DB_PASSWORD}
+    ORDERRELAY_MODE: ${ORDERRELAY_MODE}
+  volumes: &odoo-volumes
+    - odoo-data:/var/lib/odoo
+    - ../addons:/mnt/extra-addons:ro
+    - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+  networks: [private]
+
+x-store: &store-env
+  WORDPRESS_DB_HOST: store-db
+  WORDPRESS_DB_USER: wordpress
+  WORDPRESS_DB_PASSWORD: ${STORE_DB_PASSWORD}
+  WORDPRESS_DB_NAME: wordpress
+  # External HTTP is blocked except for the one Odoo intake host, and WP-Cron runs in store-scheduler.
+  WORDPRESS_CONFIG_EXTRA: |
+    define('WP_HOME', 'http://127.0.0.1:${STORE_PORT}');
+    define('WP_SITEURL', 'http://127.0.0.1:${STORE_PORT}');
+    define('DISABLE_WP_CRON', true);
+    define('WP_HTTP_BLOCK_EXTERNAL', true);
+    define('WP_ACCESSIBLE_HOSTS', 'odoo.orderrelay.internal');
+    define('AUTOMATIC_UPDATER_DISABLED', true);
+    define('DISALLOW_FILE_MODS', false);
+
+x-store-volumes: &store-volumes
+  - store-data:/var/www/html
+  - store-captures:/var/orderrelay/captures
+  - ./store/mu-plugins/orderrelay-demo.php:/var/www/html/wp-content/mu-plugins/orderrelay-demo.php:ro
+  - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+
+x-store-cli: &store-cli
+  image: wordpress:cli-2.12.0-php8.4@sha256:df224f633697444bbd1d2ca54b357b4f86834f82a74881b3e1acfbcc761025bb
+  user: "33:33"
+  environment:
+    <<: *store-env
+    HOME: /tmp
+  networks: [private]
+
+services:
+  odoo-db:
+    image: postgres:17.12-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${ODOO_DB_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes: [odoo-db:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U odoo -d postgres]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  odoo:
+    <<: *odoo
+    command: >-
+      odoo -d orderrelay --db-filter=^orderrelay$$ --no-database-list --proxy-mode
+      --workers=2 --max-cron-threads=1 --gevent-port=8072 --smtp=127.0.0.1 --smtp-port=9
+      --limit-time-real=180 --http-interface=0.0.0.0
+    depends_on:
+      odoo-db: {condition: service_healthy}
+    mem_limit: 2g
+    healthcheck:
+      test: [CMD-SHELL, "curl -fs http://127.0.0.1:8069/web/health >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  store-db:
+    image: mariadb:11.8.10-noble@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${STORE_DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes: [store-db:/var/lib/mysql]
+    networks: [private]
+    mem_limit: 512m
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  store:
+    image: wordpress:7.1.5-php8.4-apache@sha256:7aa67f566e296026d1c318fd052d8d32dca54382cf834a8083c147a5ecc53f23
+    environment: *store-env
+    volumes: *store-volumes
+    networks: [private]
+    mem_limit: 1g
+    depends_on:
+      store-db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "test -f /var/www/html/wp-config.php && curl -s -o /dev/null http://127.0.0.1/"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+
+  # The background process that really delivers webhooks (Action Scheduler).
+  store-scheduler:
+    <<: *store-cli
+    entrypoint: [/bin/sh, /scripts/scheduler.sh]
+    volumes:
+      - store-data:/var/www/html
+      - store-captures:/var/orderrelay/captures
+      - ./store/mu-plugins/orderrelay-demo.php:/var/www/html/wp-content/mu-plugins/orderrelay-demo.php:ro
+      - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+      - ./store/scheduler.sh:/scripts/scheduler.sh:ro
+    depends_on:
+      store: {condition: service_healthy}
+
+  store-cli:
+    <<: *store-cli
+    profiles: [tools]
+    volumes:
+      - store-data:/var/www/html
+      - store-captures:/var/orderrelay/captures
+      - ./store/mu-plugins/orderrelay-demo.php:/var/www/html/wp-content/mu-plugins/orderrelay-demo.php:ro
+      - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+      - ./store/bootstrap.php:/scripts/bootstrap.php:ro
+      - ${ORDERRELAY_CACHE}:/cache:ro
+    environment:
+      <<: *store-env
+      HOME: /tmp
+      RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
+      RELAY_WEBHOOK_SECRET: ${RELAY_WEBHOOK_SECRET}
+      RELAY_API_KEY: ${RELAY_API_KEY}
+      RELAY_API_SECRET: ${RELAY_API_SECRET}
+      TOOLS_API_KEY: ${TOOLS_API_KEY}
+      TOOLS_API_SECRET: ${TOOLS_API_SECRET}
+
+  # Only entry point from the host, and the TLS terminator inside the private network.
+  gateway:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    volumes:
+      - ./gateway/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${ORDERRELAY_LOCAL}/tls:/etc/nginx/tls:ro
+    ports:
+      - "127.0.0.1:${ODOO_PORT}:8069"
+      - "127.0.0.1:${STORE_PORT}:8080"
+    networks:
+      edge: {}
+      private:
+        aliases: [odoo.orderrelay.internal, store.orderrelay.internal]
+    healthcheck:
+      test: [CMD-SHELL, "nginx -t -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Live scenarios: talk to both systems over HTTP as ordinary, least-privilege users.
+  runner:
+    <<: *odoo
+    profiles: [tools]
+    entrypoint: [python3]
+    working_dir: /live
+    volumes:
+      - ../tools/live:/live:ro
+      - store-captures:/captures:ro
+      - ${ORDERRELAY_LOCAL}/tls/ca.pem:/etc/orderrelay/ca.pem:ro
+      - ${ORDERRELAY_LOCAL}/evidence:/evidence
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      RELAY_INTAKE_KEY: ${RELAY_INTAKE_KEY}
+      RELAY_WEBHOOK_SECRET: ${RELAY_WEBHOOK_SECRET}
+      TOOLS_API_KEY: ${TOOLS_API_KEY}
+      TOOLS_API_SECRET: ${TOOLS_API_SECRET}
+      PERSONA_PASSWORD: ${PERSONA_PASSWORD}
+      ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD}
+      ODOO_PUBLIC_URL: http://127.0.0.1:${ODOO_PORT}
+      STORE_PUBLIC_URL: http://127.0.0.1:${STORE_PORT}
+
+networks:
+  # No route to the internet: no real mail, payment or third-party call can leave the demo.
+  private:
+    internal: true
+  edge: {}
+
+volumes:
+  odoo-db:
+  odoo-data:
+  store-db:
+  store-data:
+  store-captures:

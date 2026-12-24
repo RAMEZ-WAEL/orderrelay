@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="privilege_order_relay" model="res.groups.privilege">
+        <field name="name">OrderRelay</field>
+        <field name="category_id" ref="base.module_category_sales"/>
+    </record>
+    <record id="group_viewer" model="res.groups">
+        <field name="name">Viewer</field>
+        <field name="sequence">10</field>
+        <field name="privilege_id" ref="privilege_order_relay"/>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+        <field name="comment">Sees store orders, their history and the review queue. Changes nothing.</field>
+    </record>
+    <record id="group_operator" model="res.groups">
+        <field name="name">Operator</field>
+        <field name="sequence">20</field>
+        <field name="privilege_id" ref="privilege_order_relay"/>
+        <field name="implied_ids" eval="[(4, ref('group_viewer'))]"/>
+        <field name="comment">Runs checks, previews and approves imports without open problems, asks for mappings.</field>
+    </record>
+    <record id="group_supervisor" model="res.groups">
+        <field name="name">Supervisor</field>
+        <field name="sequence">30</field>
+        <field name="privilege_id" ref="privilege_order_relay"/>
+        <field name="implied_ids" eval="[(4, ref('group_operator'))]"/>
+        <field name="comment">Also maintains mappings, links existing sales and closes orders by decision.</field>
+    </record>
+    <!-- Not part of the ladder above: people never need it, and it grants none of their rights. -->
+    <record id="group_integration" model="res.groups">
+        <field name="name">OrderRelay integration (technical)</field>
+        <field name="implied_ids" eval="[
+            (4, ref('sales_team.group_sale_salesman_all_leads')), (4, ref('stock.group_stock_user'))]"/>
+        <field name="comment">For each store's integration user only. Automatic work runs with these rights.</field>
+    </record>
+</odoo>

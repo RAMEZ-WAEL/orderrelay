@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="relay_store_view_list" model="ir.ui.view">
+        <field name="name">relay.store.list</field>
+        <field name="model">relay.store</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="warehouse_id"/>
+                <field name="currency_id"/>
+                <field name="has_credentials" string="Connected"/>
+            </list>
+        </field>
+    </record>
+    <record id="relay_store_view_form" model="ir.ui.view">
+        <field name="name">relay.store.form</field>
+        <field name="model">relay.store</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="oe_title">
+                        <label for="name"/>
+                        <h1><field name="name" placeholder="e.g. Paper &amp; Pine"/></h1>
+                    </div>
+                    <group>
+                        <group string="Fulfillment">
+                            <field name="active" invisible="1"/>
+                            <field name="code"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="warehouse_id"/>
+                            <field name="currency_id"/>
+                            <field name="pricelist_id"/>
+                            <field name="shortfall_policy"/>
+                            <field name="integration_user_id"/>
+                        </group>
+                        <group string="Connection">
+                            <field name="base_url" widget="url"/>
+                            <field name="admin_url" widget="url"/>
+                            <field name="ca_bundle"/>
+                            <field name="webhook_path" widget="CopyClipboardChar"/>
+                            <field name="has_credentials" string="Credentials saved"/>
+                            <field name="new_api_key" password="True" placeholder="Enter to replace" autocomplete="off"/>
+                            <field name="new_api_secret" password="True" placeholder="Enter to replace" autocomplete="off"/>
+                            <field name="new_webhook_secret" password="True" placeholder="Enter to replace" autocomplete="off"/>
+                        </group>
+                        <group string="Checks">
+                            <field name="scan_interval_minutes"/>
+                            <field name="scan_overlap_minutes"/>
+                            <field name="scan_page_size"/>
+                            <field name="scan_lookback_days"/>
+                        </group>
+                        <group string="Retries">
+                            <field name="max_attempts"/>
+                            <field name="retry_base_seconds"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="relay_store_action" model="ir.actions.act_window">
+        <field name="name">Stores</field>
+        <field name="res_model">relay.store</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Connect a WooCommerce store</p></field>
+    </record>
+</odoo>

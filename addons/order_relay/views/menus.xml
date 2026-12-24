@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_root" name="OrderRelay" web_icon="order_relay,static/description/icon.png" sequence="35" groups="group_viewer,base.group_system">
+        <menuitem id="menu_exceptions" action="relay_exceptions_action" sequence="10" groups="group_viewer"/>
+        <menuitem id="menu_orders" action="relay_order_action" sequence="20"/>
+        <menuitem id="menu_activity" name="Activity" sequence="30">
+            <menuitem id="menu_events" action="relay_event_action" sequence="10"/>
+            <menuitem id="menu_scans" action="relay_scan_action" sequence="20"/>
+        </menuitem>
+        <menuitem id="menu_configuration" name="Configuration" sequence="90" groups="group_supervisor,base.group_system">
+            <menuitem id="menu_product_maps" action="relay_product_map_action" sequence="10"/>
+            <menuitem id="menu_customer_maps" action="relay_customer_map_action" sequence="20"/>
+            <menuitem id="menu_stores" action="relay_store_action" sequence="30"/>
+        </menuitem>
+    </menuitem>
+</odoo>
