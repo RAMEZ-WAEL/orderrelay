@@ -19,9 +19,9 @@ COLUMNS = ("Sales", "Open transfers", "Done transfers", "On hand", "Reserved", "
 
 
 class Fixture:
-    """A new product with ten units in both systems, or the one an earlier fixture's order was made of."""
+    """A new product with ten units (unless told otherwise) in both systems, or the one an earlier fixture's order was made of."""
 
-    def __init__(self, order_id=None):
+    def __init__(self, order_id=None, mapped=True, units=10):
         self.store, self.admin = Store(), Odoo("admin")
         self.operator, self.warehouse_user = Odoo("operator"), Odoo("warehouse")
         self.connection = self.admin.search_read("relay.store", [("code", "=", "PINE")], ["warehouse_id", "company_id"])[0]
@@ -33,23 +33,24 @@ class Fixture:
             self.product_id = self.operator.search_read(
                 "relay.order.line", [("order_id.external_id", "=", str(order_id))], ["product_id"])[0]["product_id"][0]
         else:
-            self._stock_up(warehouse["lot_stock_id"][0])
+            self._stock_up(warehouse["lot_stock_id"][0], mapped, units)
 
-    def _stock_up(self, location_id):
+    def _stock_up(self, location_id, mapped, units):
         self.sku = new_sku("NB")
         listed = self.store.call("POST", "/products", json={
-            "name": "Replay Notebook", "sku": self.sku, "regular_price": "12.50", "manage_stock": True, "stock_quantity": 10})
+            "name": "Replay Notebook", "sku": self.sku, "regular_price": "12.50", "manage_stock": True, "stock_quantity": units})
         self.external_product = (listed["id"], 0)
         self.product_id = self.admin("product.product", "create", {
             "name": "Replay Notebook", "default_code": self.sku, "type": "consu", "is_storable": True,
             "list_price": 12.5, "taxes_id": [(5,)]})
         quant = self.admin("stock.quant", "create", {
-            "product_id": self.product_id, "location_id": location_id, "inventory_quantity": 10,
+            "product_id": self.product_id, "location_id": location_id, "inventory_quantity": units,
         }, context={"inventory_mode": True})
         self.admin("stock.quant", "action_apply_inventory", [quant])
-        self.admin("relay.product.map", "create", {
-            "store_id": self.connection["id"], "external_product_id": str(listed["id"]), "external_variation_id": "0",
-            "external_sku": self.sku, "product_id": self.product_id})
+        if mapped:
+            self.admin("relay.product.map", "create", {
+                "store_id": self.connection["id"], "external_product_id": str(listed["id"]), "external_variation_id": "0",
+                "external_sku": self.sku, "product_id": self.product_id})
 
     def measure(self):
         """Native counts as an operator sees them: confirmed sales, transfers, quants, free quantity."""
@@ -83,7 +84,12 @@ class Fixture:
     def binding(self):
         return self.operator.search_read(
             "relay.order", [("external_id", "=", str(self.order_id))],
-            ["state", "issue_code", "issue_detail", "sale_order_id", "picking_ids"])
+            ["state", "issue_code", "issue_detail", "sale_order_id", "picking_ids", "source_status", "source_modified_at"])
+
+    def problems(self):
+        """Every open problem of the order, not only the first one shown."""
+        found = self.operator.search_read("relay.issue", [("order_id.external_id", "=", str(self.order_id))], ["code"])
+        return {problem["code"] for problem in found}
 
 
 def main():

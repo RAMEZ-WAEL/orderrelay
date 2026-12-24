@@ -121,7 +121,7 @@ def sign(body):
 
 def deliver(body, headers):
     headers = {name: str(value) for name, value in headers.items()}
-    response = requests.post(INTAKE, data=body, headers=headers, verify=CA, timeout=30)
+    response = requests.post(INTAKE, data=body, headers=headers, verify=CA, timeout=60)  # as long as WooCommerce waits
     return response.status_code, response.json()
 
 
