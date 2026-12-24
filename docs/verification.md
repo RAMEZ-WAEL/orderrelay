@@ -6,8 +6,8 @@ WooCommerce again, and runs every check. It fails if a check fails or does not r
 | | |
 | --- | --- |
 | Result | All required checks passed |
-| Finished | 2026-12-24 14:05 UTC, after 315 seconds |
-| Source hash | `0f8dd28ef6e05aee37190d66ae0f0c9bbbdf3804097687e2fdaaa7aa406d8721` |
+| Finished | 2026-12-24 14:23 UTC, after 294 seconds |
+| Source hash | `c207ca09b215f8ef7f3ec61fa73d6ed56bc00b3fdbf8e5d3d3d4202b872a2f2d` |
 | Machine | AMD Ryzen 7 2700X (16 threads), 24 GB memory, Linux, Docker 29.10.1, shared with other work |
 | Container limits | Odoo 2 GB, store 1 GB, store database 512 MB |
 | Versions | Odoo 19.0-20261215, PostgreSQL 17.12, WooCommerce 11.4.1, WordPress 7.1.5, MariaDB 11.8.10, Playwright 1.66.1 |
@@ -38,7 +38,7 @@ The packaged archive is checked separately (A12). Its result is in `release-rece
 | A11 | Recovery and refusal work in a browser, wide and narrow, without console errors | 7 of 7 passed | Browser: [`test_order_exceptions.py`](../tests/e2e/test_order_exceptions.py) | PASS |
 | A12 | The archive works from a new directory with new ports and volumes | See the release receipt | `make package` | Separate |
 
-Tests: 78 addon tests and 7 browser tests ran. None were skipped.
+Tests: 79 addon tests and 7 browser tests ran. None were skipped.
 
 ## Synthetic workload
 
@@ -46,7 +46,7 @@ Tests: 78 addon tests and 7 browser tests ran. None were skipped.
 order: some exact repeats, some new deliveries for a known order. Sales, units, amounts and reserved stock are compared
 with a separately calculated expectation.
 
-Last run: 200 orders, 1,000 notifications, 419 exact repeats, 0 errors, 35.1 seconds. Totals matched.
+Last run: 200 orders, 1,000 notifications, 419 exact repeats, 0 errors, 30.9 seconds. Totals matched.
 
 This measures Odoo's side against an in-memory store in one process. It is not WooCommerce throughput and says nothing
 about production capacity.
