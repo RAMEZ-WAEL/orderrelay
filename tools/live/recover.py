@@ -4,10 +4,13 @@ Stops there on purpose. Finding, previewing and approving it is the operator's p
 """
 from common import ODOO_URL, Odoo, Store, expect
 
+# An order with this mark is not announced while it is open.
+SILENT = {"key": "_orderrelay_drop_notification", "value": "yes"}
+
 
 def drop_order(store, lines):
     """Create an ordinary order whose notifications never leave the store."""
-    return store.order(lines, meta_data=[{"key": "_orderrelay_drop_notification", "value": "yes"}])
+    return store.order(lines, meta_data=[SILENT])
 
 
 def main():

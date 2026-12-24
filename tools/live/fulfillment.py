@@ -1,6 +1,6 @@
-"""Fulfillment seen from both sides (A07): a partial delivery, and an order cancelled in the store after import.
+"""Fulfillment seen from both sides (A07): what the warehouse and the store do to one order after its import.
 
-Usage: fulfillment.py partial | cancelled
+Usage: fulfillment.py partial | cancelled | returned | independent | refunded
 
 Each run has its own SKU with ten units. Quantities are native Odoo records; what reached the store comes from
 the store's own journal.
@@ -8,7 +8,8 @@ the store's own journal.
 import sys
 
 from common import captured_deliveries, expect, save_evidence, wait_for
-from faults import journal
+from failures import another_run, first_failure, retry
+from faults import armed, journal
 from replay import COLUMNS, Fixture
 
 
@@ -62,8 +63,15 @@ def check(fixture, point, numbers, **expected):
     return {"point": point, **dict(zip(COLUMNS, measured, strict=True)), **actual}
 
 
-def ship(fixture, quantity=None):
-    """The warehouse user validates the open transfer; for a part of it, they also accept the backorder."""
+def store_says(fixture, method="PUT", path="", **values):
+    """Change the order in the store, and wait until Odoo has processed the store's own notification of it."""
+    known = len(captured_deliveries(fixture.order_id))
+    fixture.store.call(method, f"/orders/{fixture.order_id}{path}", json=values)
+    return settled(fixture, known + 1)
+
+
+def ship(fixture, quantity=None, backorder=True):
+    """The warehouse user validates the open transfer; for a part of it, they also decide about a backorder."""
     user = fixture.warehouse_user
     [transfer] = [t for t in transfers(fixture) if t["state"] == "assigned"]
     if quantity is None:
@@ -74,7 +82,8 @@ def ship(fixture, quantity=None):
         question = user("stock.picking", "button_validate", [transfer["id"]])
         wizard = "stock.backorder.confirmation"
         expect(isinstance(question, dict) and question["res_model"] == wizard, f"Odoo did not offer a backorder: {question}")
-        answer = user(wizard, "process", [user(wizard, "create", {}, context=question["context"])], context=question["context"])
+        decision = "process" if backorder else "process_cancel_backorder"
+        answer = user(wizard, decision, [user(wizard, "create", {}, context=question["context"])], context=question["context"])
     expect(answer is True, f"validation asked for more input: {answer}")
 
 
@@ -111,7 +120,8 @@ def cancelled():
     ship(fixture)
     wait_for("the store update to stop", lambda: [o["state"] for o in outbound(fixture)] == ["failed"])
     rows.append(check(fixture, "After it is shipped anyway", (1, 0, 1, 8, 0, 8), transfers=["done"],
-                      store="cancelled", outbound=["failed"], relay=("delivered", "outbound_failed"), **unwritten))
+                      store="cancelled", outbound=["failed"], relay=("delivered", "status_conflict"), **unwritten))
+    expect(fixture.problems() == {"status_conflict", "outbound_failed"}, f"open problems: {fixture.problems()}")
     [stopped] = outbound(fixture)
     print(f"\nStore update stopped after {stopped['attempts']} attempt: {stopped['message']}")
     save_evidence("fulfillment_cancelled", {
@@ -120,6 +130,98 @@ def cancelled():
           "shipped anyway, it stayed cancelled with 0 writes")
 
 
+def bring_back(fixture):
+    """The warehouse user takes everything back with Odoo's own return, and validates it."""
+    user = fixture.warehouse_user
+    [delivery] = [t for t in transfers(fixture) if t["state"] == "done"]
+    wizard = user("stock.return.picking", "create", {"picking_id": delivery["id"]})
+    back = user("stock.return.picking", "action_create_returns_all", [wizard])["res_id"]
+    answer = user("stock.picking", "button_validate", [back])
+    expect(answer is True, f"the return asked for more input: {answer}")
+
+
+def returned():
+    fixture = imported(2)
+    untouched = {"store": "processing", "writes": 0, "completions": 0}
+    # Two failed reads keep the update waiting for at least 45 seconds: time to bring the goods back.
+    with armed(fixture.order_id, GET=["unavailable"] * 2):
+        ship(fixture)
+        first_failure(fixture)
+        rows = [check(fixture, "Shipped, update still waiting", (1, 0, 1, 8, 0, 8), transfers=["done"],
+                      outbound=["pending"], relay=("delivered", False), **untouched)]
+        bring_back(fixture)
+        rows.append(check(fixture, "Brought back before the update", (1, 0, 1, 10, 0, 10), transfers=["done", "done"],
+                          outbound=["pending"], relay=("open", "delivery_mismatch"), **untouched))
+        wait_for("the store update to stop", lambda: [o["state"] for o in outbound(fixture)] == ["failed"], timeout=300)
+    another_run()
+    rows.append(check(fixture, "After the update came due", (1, 0, 1, 10, 0, 10), transfers=["done", "done"],
+                      outbound=["failed"], relay=("open", "delivery_mismatch"), **untouched))
+    expect(fixture.problems() == {"delivery_mismatch"}, f"open problems: {fixture.problems()}")
+    [stopped] = outbound(fixture)
+    save_evidence("fulfillment_returned", {
+        "sku": fixture.sku, "store_order": fixture.order_id, "table": rows, "store_update": stopped})
+    print(f"\nOrder {fixture.order_id}: goods returned while the update waited; it stopped with 0 writes, the order is in review")
+
+
+def independent():
+    """Two problems at once, solved in both orders. Solving one must never take the other with it."""
+    fixture, steps = imported(3), []
+
+    def problems(point, *expected):
+        found = fixture.problems()
+        steps.append({"point": point, "problems": sorted(found)})
+        print(f"  {point:<46}{', '.join(sorted(found)) or 'none'}", flush=True)
+        expect(found == set(expected), f"{point}: expected {expected}")
+
+    ship(fixture, 1, backorder=False)
+    problems("1 of 3 delivered, no backorder", "delivery_mismatch")
+    store_says(fixture, status="on-hold")
+    problems("Put on hold in the store", "delivery_mismatch", "status_conflict")
+    store_says(fixture, status="processing")
+    problems("Released in the store", "delivery_mismatch")
+    store_says(fixture, status="on-hold")
+    problems("On hold again", "delivery_mismatch", "status_conflict")
+    # The operator corrects the sale, which makes Odoo plan the missing two units again.
+    [line] = fixture.operator.search_read(
+        "sale.order.line", [("order_id", "=", fixture.binding()[0]["sale_order_id"][0])], ["product_uom_qty"])
+    for quantity in (1, 3):
+        fixture.operator("sale.order.line", "write", [line["id"]], {"product_uom_qty": quantity})
+    ship(fixture)
+    wait_for("the store update to stop", lambda: [o["state"] for o in outbound(fixture)] == ["failed"])
+    problems("Rest delivered, store still on hold", "status_conflict", "outbound_failed")
+    delivered = (1, 0, 2, 7, 0, 7)
+    expect(fixture.measure() == delivered, f"native records: {fixture.measure()}")
+    expect(not journal(fixture.order_id, "request", method="PUT"), "Odoo wrote to an order that is on hold")
+    store_says(fixture, status="processing")
+    problems("Released in the store", "outbound_failed")
+    retry(fixture)
+    wait_for("the finished store update", lambda: [o["state"] for o in outbound(fixture)] == ["done"])
+    problems("Store update retried")
+    row = check(fixture, "After the retry", delivered, transfers=["done", "done"], store="completed", writes=1,
+                completions=1, outbound=["done"], relay=("completed", False))
+    save_evidence("independent_problems", {"store_order": fixture.order_id, "steps": steps, "end": row})
+    print(f"\nOrder {fixture.order_id}: delivery and store problems were solved in both orders; each stayed until it was solved itself")
+
+
+def refunded():
+    """One of two units is refunded with WooCommerce's own refund, after the import. Which goods go out is a person's call."""
+    fixture = imported(2)
+    [item] = fixture.store.call("GET", f"/orders/{fixture.order_id}")["line_items"]
+    store_says(fixture, "POST", "/refunds", amount="12.50", api_refund=False,
+               line_items=[{"id": item["id"], "quantity": 1, "refund_total": 12.5}])
+    untouched = {"store": "processing", "writes": 0, "completions": 0}
+    rows = [check(fixture, "After the refund", (1, 1, 0, 10, 2, 8), transfers=["assigned"], outbound=[],
+                  relay=("open", "amounts_unsupported"), **untouched)]
+    ship(fixture)
+    wait_for("the store update to stop", lambda: [o["state"] for o in outbound(fixture)] == ["failed"])
+    another_run()
+    rows.append(check(fixture, "After both units are shipped anyway", (1, 0, 1, 8, 0, 8), transfers=["done"],
+                      outbound=["failed"], relay=("delivered", "amounts_unsupported"), **untouched))
+    expect(fixture.problems() == {"amounts_unsupported", "outbound_failed"}, f"open problems: {fixture.problems()}")
+    save_evidence("fulfillment_refunded", {"sku": fixture.sku, "store_order": fixture.order_id, "table": rows})
+    print(f"\nOrder {fixture.order_id}: a partial refund in the store went to review; shipped anyway, it was not completed, 0 writes")
+
+
 if __name__ == "__main__":
-    commands = {"partial": partial, "cancelled": cancelled}
+    commands = {"partial": partial, "cancelled": cancelled, "returned": returned, "independent": independent, "refunded": refunded}
     commands[sys.argv[1]](*sys.argv[2:])

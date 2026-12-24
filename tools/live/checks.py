@@ -1,6 +1,7 @@
-"""Live checks that need the real store: boundaries (A10), paging (A09), outage recovery (A05), state (A01).
+"""Live checks that need the real store: boundaries (A10), paging (A09), outage recovery (A05), stale approval (A06),
+state (A01).
 
-Usage: checks.py boundaries | paging | outage-order | outage-recover ORDER | state
+Usage: checks.py boundaries | paging | outage-order | outage-recover ORDER | stale | state
 """
 import json
 import os
@@ -10,7 +11,8 @@ import uuid
 import requests
 
 from common import CA, INTAKE, STORE, Odoo, Store, captured_deliveries, deliver, expect, new_sku, save_evidence, sign, wait_for
-from recover import drop_order
+from recover import SILENT, drop_order
+from replay import Fixture
 
 
 def scan(operator, store_id):
@@ -45,6 +47,8 @@ def boundaries():
             "http://gateway:8080/wp-json/wc/v3/orders", auth=integration, headers={"X-Forwarded-Proto": "https"}), 401),
         "webhook intake from the host side": (
             status("http://gateway:8069" + INTAKE.split(".internal", 1)[1]), 404),
+        "fault injection address from a client": (
+            status(f"{STORE.split('/wp-json', 1)[0]}/connection-drop", auth=integration, verify=CA), 404),
         "wrong signature": (deliver(body, unmatched)[0], 401),
         "malformed but signed": (deliver(b"[]", {**headers, "X-WC-Webhook-Signature": sign(b"[]")})[0], 400),
     }
@@ -106,6 +110,39 @@ def outage_recover(order_id):
     save_evidence("outage", {"order": order_id, "outcomes": outcome})
 
 
+def stale():
+    """The order changes in the store between preview and approval, and its notification has not arrived yet."""
+    fixture = Fixture(mapped=False)
+    order = fixture.store.order([(fixture.external_product, 4)])
+    fixture.order_id = order["id"]
+    fixture.settled(2)
+    expect(fixture.problems() == {"product_unmapped"}, f"open problems: {fixture.problems()}")
+    binding_id, operator, supervisor = fixture.binding()[0]["id"], fixture.operator, Odoo("supervisor")
+    [line] = supervisor.search_read("relay.order.line", [("order_id", "=", binding_id)], ["sku"])
+    supervisor("relay.order", "action_map_product", [binding_id], line["id"], fixture.product_id)
+
+    def approve(preview):
+        return operator("relay.order", "action_approve", [binding_id], preview["preview_id"], "stale check")["status"]
+
+    first = operator("relay.order", "action_preview", [binding_id])
+    announced = len(captured_deliveries(order["id"]))
+    [item] = order["line_items"]
+    fixture.store.call("PUT", f"/orders/{order['id']}", json={
+        "line_items": [{"id": item["id"], "quantity": 3, "subtotal": "37.50", "total": "37.50"}], "meta_data": [SILENT]})
+    refused = [approve(first), approve(first)]
+    expect(refused == ["stale", "stale"], f"approving the outdated preview gave {refused}")
+    expect(not fixture.binding()[0]["sale_order_id"], "a sale exists")
+    expect(fixture.measure() == (0, 0, 0, 10, 0, 10), f"native records: {fixture.measure()}")
+    second = operator("relay.order", "action_preview", [binding_id])
+    accepted = [approve(second), approve(second)]
+    expect(accepted == ["imported", "no_change"], f"approving the new preview gave {accepted}")
+    expect(fixture.measure() == (1, 1, 0, 10, 3, 7), f"native records: {fixture.measure()}")
+    expect(len(captured_deliveries(order["id"])) == announced, "the change was announced, so this proves nothing about approvals")
+    save_evidence("stale_approval", {"order": order["id"], "outdated": refused, "new": accepted})
+    print(f"  order {order['id']} changed from 4 to 3 units after its preview: approval refused, nothing created; "
+          "a new preview was imported once")
+
+
 def state():
     """Print a fingerprint of everything a second bootstrap must not change."""
     admin, store = Odoo("admin"), Store()
@@ -124,5 +161,5 @@ def state():
 
 if __name__ == "__main__":
     commands = {"boundaries": boundaries, "paging": paging, "outage-order": outage_order,
-                "outage-recover": outage_recover, "state": state}
+                "outage-recover": outage_recover, "stale": stale, "state": state}
     commands[sys.argv[1]](*sys.argv[2:])
