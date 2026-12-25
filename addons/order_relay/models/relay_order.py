@@ -144,10 +144,15 @@ class RelayOrder(models.Model):
         return order
 
     def _lock(self):
+        """Hold the row until the transaction ends, and see everything the holder before did.
+
+        A real UPDATE, because PostgreSQL then aborts a waiting transaction whose snapshot is older. After
+        FOR UPDATE alone it would continue with the old picture if the holder before had changed nothing here.
+        """
         self.ensure_one()
         self.flush_recordset()
         self.env.cr.execute(
-            SQL("SELECT id FROM relay_order WHERE id = %s FOR UPDATE", self.id), log_exceptions=False)
+            SQL("UPDATE relay_order SET write_date = write_date WHERE id = %s", self.id), log_exceptions=False)
         self.invalidate_recordset()
         return self
 
@@ -180,10 +185,12 @@ class RelayOrder(models.Model):
             if trigger == "scan" and self.env["relay.event"].search_count([
                     ("store_id", "=", store.id), ("external_id", "=", external_id), ("state", "=", "pending")], limit=1):
                 return "waiting", "A notification for this order is about to be processed"
-            detail = (
-                "The earlier problem is solved; the order is ready to import"
-                if order.issue_code not in (False, "missing")
-                else "The store has this order, but no notification led to a sale")
+            if order.closed_by_id:
+                detail = f"{order.closed_by_id.name} closed this order earlier; import it only if it still needs a sale"
+            elif order.issue_code not in (False, "missing"):
+                detail = "The earlier problem is solved; the order is ready to import"
+            else:
+                detail = "The store has this order, but no notification led to a sale"
             return order._report(ALL_ISSUES, [("missing", detail)])
         return order._settle_without_sale(source, assessment)
 
@@ -244,6 +251,10 @@ class RelayOrder(models.Model):
     def _assess(self, source):
         """Check everything that can be known before touching Odoo documents. Has no side effects."""
         store, currency = self.store_id, self.store_id.currency_id
+        # First, because goods can still leave through that sale whatever the store order became.
+        if duplicate := self._find_unlinked_sale():
+            return Assessment("review", [(
+                "existing_sale", f"{duplicate.name} already carries reference {duplicate.client_order_ref}")])
         if source.status in CLOSED_STATUSES:
             return Assessment("close")
         if source.status == "completed":
@@ -253,10 +264,6 @@ class RelayOrder(models.Model):
                 "completed_early", "The store order is already completed, but Odoo never delivered it")])
         if source.status != "processing":
             return Assessment("wait")
-        duplicate = self._find_unlinked_sale()
-        if duplicate:
-            return Assessment("review", [(
-                "existing_sale", f"{duplicate.name} already carries reference {duplicate.client_order_ref}")])
 
         problems = []
         if source.currency != currency.name:
@@ -362,7 +369,7 @@ class RelayOrder(models.Model):
         except UserError as error:
             return self._report(ALL_ISSUES, [("odoo_refused", " ".join(str(error).split())[:300])])
         self._report(ALL_ISSUES)
-        self.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint})
+        self.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint, "closed_by_id": False})
         message = f"Imported as {sale.name} with transfer {', '.join(sale.picking_ids.mapped('name'))}"
         self._log(message, "success")
         return "imported", message
@@ -445,7 +452,10 @@ class RelayOrder(models.Model):
             problems = [("status_conflict", f"The store order is {source.status}, but " + (
                 f"{delivered:g} unit(s) of {sale.name} were delivered" if delivered else f"{sale.name} is still active"))]
         else:
-            problems = self._status_problems(source, sale) + self._content_problems(source, sale)
+            problems = self._content_problems(source, sale)
+            if not problems and self.state == "open" and self._delivery()[0] == self._source_by_product():
+                self._evaluate_delivery()  # what the store asks for now has already been delivered
+            problems += self._status_problems(source, sale)
         self._report(SOURCE_ISSUES, problems)
         if self.issue_code:
             return "review", self.issue_detail
@@ -467,13 +477,17 @@ class RelayOrder(models.Model):
         return []
 
     def _content_problems(self, source, sale):
-        """Accept new content only if the sale already asks for the same and nothing was charged or refunded."""
-        if source.fingerprint == self.fingerprint:
-            return []
-        problems = self._unsupported_amounts(source)
+        """Compare the store order with the sale itself, not only with what the store said before.
+
+        New content is accepted only if the sale already asks for the same and nothing was charged or refunded.
+        """
+        changed = source.fingerprint != self.fingerprint
+        problems = self._unsupported_amounts(source) if changed else []
+        if sale.state == "cancel":
+            return problems  # there is nothing to compare; the status says it all
         if not self._sale_matches(sale):
-            problems.append(("source_changed", f"The store order no longer matches {sale.name}"))
-        if not problems:
+            problems.append(("source_changed", f"The store order and {sale.name} do not match"))
+        elif changed and not problems:
             self.fingerprint = source.fingerprint
             self._log(f"{sale.name} matches the changed store order")
         return problems
@@ -491,11 +505,13 @@ class RelayOrder(models.Model):
             engine.env["relay.order"].browse(order.id)._lock()._evaluate_delivery()
 
     def _delivery(self):
-        """Native figures only: delivered quantities from sale lines, open work from transfers."""
+        """Native figures only: delivered quantities from sale lines, open work from transfers.
+
+        Picking and packing count as open work, because their delivery is created only afterwards.
+        """
         sale = self.sale_order_id
-        outgoing = sale.picking_ids.filtered(lambda p: p.picking_type_code == "outgoing")
-        return self._sum_by_product(sale.order_line, "qty_delivered"), outgoing.filtered(
-            lambda p: p.state not in ("done", "cancel"))
+        return self._sum_by_product(sale.order_line, "qty_delivered"), sale.picking_ids.filtered(
+            lambda p: p.picking_type_code != "incoming" and p.state not in ("done", "cancel"))
 
     def _evaluate_delivery(self):
         if self.state in ("closed", "new"):
@@ -533,9 +549,9 @@ class RelayOrder(models.Model):
         known = {issue.code: issue for issue in self.issue_ids if issue.code in scope}
         self.env["relay.issue"].browse(issue.id for code, issue in known.items() if code not in found).unlink()
         if found and self.state == "closed":
+            # closed_by_id stays: until a person decides again, nothing may be imported automatically.
             finished = any(update.state == "done" for update in self.outbound_ids)
-            self.write({
-                "state": "completed" if finished else "open" if self.sale_order_id else "new", "closed_by_id": False})
+            self.state = "completed" if finished else "open" if self.sale_order_id else "new"
         for code, sentences in found.items():
             detail = "; ".join(sentences)[:500]
             if code not in known:

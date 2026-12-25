@@ -33,7 +33,7 @@ ACTIONLINT = "rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c60
 # Test classes that run side by side, each group in its own copy of one freshly installed database.
 SHARDS = (
     ("TestServices", "TestImport", "TestReview", "TestWebhook"),
-    ("TestMappingRecovery", "TestOutbound", "TestReconcile", "TestAccess"),
+    ("TestMappingRecovery", "TestOutbound", "TestReconcile", "TestAccess", "TestSequences"),
     ("TestWorkload",),
     ("TestConcurrency",),  # commits for real, so it never shares a database
 )

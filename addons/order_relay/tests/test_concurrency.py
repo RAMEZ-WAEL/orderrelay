@@ -4,6 +4,7 @@ import traceback
 import uuid
 from unittest.mock import patch
 
+import psycopg2.errors
 from odoo import SUPERUSER_ID, api
 from odoo.modules.registry import DummyRLock, Registry
 from odoo.tests import BaseCase, get_db_name, tagged
@@ -163,3 +164,19 @@ class TestConcurrency(RelayFixture, BaseCase):
             self.env(cr)["relay.event"]._drain()
         result = self.result()
         self.assertEqual((result["bindings"], result["sales"], result["events"]), (1, 1, [("done", "imported")]))
+
+    def test_two_warehouse_users_never_decide_on_the_same_old_picture(self):
+        """The second of two deliveries must see the first, or both would call the order incomplete."""
+        self.shop.add(100, [(501, 0, 2, "12.50")])
+        self.notify("hook")
+        with self.db.cursor() as cr:
+            self.env(cr)["relay.event"]._drain()
+        with self.db.cursor() as first, self.db.cursor() as second:
+            orders = [self.env(cr)["relay.order"].search([("store_id", "=", self.store_id)]) for cr in (first, second)]
+            orders[0]._lock()  # decides without writing anything
+            first.commit()
+            try:
+                orders[1]._lock()
+                self.fail("the second transaction went on with its old picture")
+            except psycopg2.errors.SerializationFailure:  # Odoo repeats the whole request
+                second.rollback()

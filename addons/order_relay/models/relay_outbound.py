@@ -68,6 +68,9 @@ class RelayOutbound(models.Model):
                 source = snap.parse_order(client.get_order(order.external_id))
             except (OrderNotFound, snap.InvalidOrder) as error:
                 return self._stop(str(error))
+            sale = order.sale_order_id
+            if source.fingerprint == order.fingerprint and not order._sale_matches(sale):
+                return self._stop(f"{sale.name} was edited and no longer matches the store order, so the store was left untouched")
             if source.fingerprint == order.fingerprint and source.status == "completed":
                 ours = source.relay_ref == self._reference
                 return self._confirm(source, "Confirmed an earlier update whose answer was lost" if ours

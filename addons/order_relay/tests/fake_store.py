@@ -20,6 +20,7 @@ class FakeStore:
         self.orders = {}
         self.calls = Counter()
         self.failures = []  # callables(method, path) -> Exception | int | None, consulted per request
+        self.broken = set()  # orders that always answer HTTP 500, while everything else works
         self.clock = datetime(2026, 1, 5, 9, 0, 0)
         self.on_read = None
 
@@ -83,6 +84,8 @@ class FakeStore:
         order_id = url.partition("/orders/")[2]
         if not order_id:
             return self._response(200, self._list(params))
+        if int(order_id) in self.broken:
+            return self._response(500, {"code": "plugin_error"})
         order = self.orders.get(int(order_id))
         if order is None:
             return self._response(404, {"code": "woocommerce_rest_shop_order_invalid_id"})

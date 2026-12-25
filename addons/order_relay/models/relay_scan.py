@@ -1,12 +1,15 @@
+import time
 from datetime import timedelta
 
 from odoo import Command, api, fields, models
 
 from ..services import snapshot as snap
 from ..services.transactions import in_new_transaction
+from ..services.woo_client import StoreError
 
 SCHEDULED_GRACE = timedelta(minutes=2)  # leave very recent orders to their own notification
 MAX_WINDOW = timedelta(days=31)
+PAGE_BUDGET_SECONDS = 20  # a slow store must not keep one run beyond Odoo's time limit or the lease
 
 
 class RelayScan(models.Model):
@@ -89,16 +92,21 @@ class RelayScan(models.Model):
         with store._client() as client:
             page = client.list_modified_orders(
                 after, self.window_end, exclude=self.cursor_ids or (), limit=store.scan_page_size)
-        flagged_ids = []
+        flagged_ids, handled = [], 0
+        stop_at = time.monotonic() + PAGE_BUDGET_SECONDS
         for payload in page:
+            if handled and time.monotonic() > stop_at:
+                break  # save what is done; the next run starts right after it
             external_id = snap.external_id(payload.get("id"))
             if self._differs(payload, external_id):
                 flagged_ids += self._review(external_id)
+            handled += 1
+        whole, page = handled == len(page), page[:handled]
         values = {
             "pages": self.pages + 1, "seen_count": self.seen_count + len(page), "attempts": 0, "last_error": False,
             "flagged_order_ids": [Command.link(order_id) for order_id in flagged_ids],
         }
-        if len(page) < store.scan_page_size:
+        if whole and len(page) < store.scan_page_size:
             values.update(state="done", finished_at=fields.Datetime.now())
         else:
             stamps = [snap.parse_gmt(p.get("date_modified_gmt"), "date_modified_gmt") for p in page]
@@ -124,13 +132,28 @@ class RelayScan(models.Model):
         return source.status != order.source_status or source.status == "processing"
 
     def _review(self, external_id):
-        """Assess one order in its own short transaction; return [order id] if a person must look at it."""
+        """Assess one order in its own short transaction; return [order id] if a person must look at it.
+
+        The list could be read, so a failure here is about this order. It may be temporary, which is why the
+        page is tried again. After the last attempt the order goes to a person, and the check goes on without it.
+        """
         def work(env, _attempt):
             store = env["relay.store"].browse(self.store_id.id)
             orders = env["relay.order"]
             outcome, _message = orders._synchronize(store, external_id, "scan")
             return orders._lock_or_create(store, external_id).ids if outcome == "review" else []
-        return in_new_transaction(self.env, work)
+        try:
+            return in_new_transaction(self.env, work)
+        except StoreError as error:
+            if self.attempts < self.store_id.max_attempts:
+                raise
+            message = f"Every other order could be checked, but not this one: {error}"
+
+        def give_up(env, _attempt):
+            order = env["relay.order"]._lock_or_create(env["relay.store"].browse(self.store_id.id), external_id)
+            order._raise_issue("store_unreachable", message)
+            return order.ids
+        return in_new_transaction(self.env, give_up)
 
     def _exhausted(self, message, unexpected):
         """The state is visible on the store; the next check starts again from the old checkpoint."""

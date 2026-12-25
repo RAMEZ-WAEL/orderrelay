@@ -57,7 +57,7 @@ reports outside its scope.
 
 **Decision.** Work is stored in PostgreSQL and drained by three scheduled actions, woken as soon as there is something to
 do. A claim commits a lease and the attempt number before any work starts, so a killed worker's job becomes available again
-when the lease ends.
+when the lease ends. A job that has used all its attempts this way goes to a person instead of killing another worker.
 
 **Alternatives.** The OCA `queue_job` module has more features: channels, priorities, a job screen. It also needs a
 server-wide module and its own runner, which was more than three small job types needed.

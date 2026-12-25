@@ -16,6 +16,10 @@ MAX_BACKOFF_SECONDS = 900
 RUN_BUDGET_SECONDS = 45
 
 
+class WorkerLost(Exception):
+    """Every allowed attempt was started, and none came back to report its result."""
+
+
 class RelayJobMixin(models.AbstractModel):
     """Durable background work: the table row *is* the queue entry.
 
@@ -97,9 +101,18 @@ class RelayJobMixin(models.AbstractModel):
         # The jobs themselves may be newer than this cursor's snapshot; only the store is read here.
         engine = self.env["relay.store"].browse(store_id)._as_engine()
         started, result = time.monotonic(), "ok"
+
+        def perform(env, attempt):
+            jobs = env[self._name].browse(job_ids)
+            if max(jobs.mapped("attempts")) > jobs.store_id.max_attempts:
+                raise WorkerLost
+            jobs._perform(attempt)
+
         try:
-            in_new_transaction(
-                engine.env, lambda env, attempt: env[self._name].browse(job_ids)._perform(attempt))
+            in_new_transaction(engine.env, perform)
+        except WorkerLost:
+            result = "The worker was stopped during every attempt; see the server log"
+            self._fail(engine, job_ids, result, unexpected=True)
         except StoreError as error:
             result = str(error)  # contains no URL query, body or credential
             self._fail(engine, job_ids, str(error), unexpected=False)

@@ -359,10 +359,12 @@ class RelayOrder(models.Model):
             if order._unsupported_amounts(source) or not order._sale_matches(sale):
                 return "review", f"{sale.name} differs from the store order in products, quantities or total"
             order._report(ALL_ISSUES)
-            order.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint})
+            order.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint, "closed_by_id": False})
             order._log(f"Linked existing sale {sale.name}", "person")
+            order._compare_with_sale(source)
             order._evaluate_delivery()
-            return "linked", f"Linked to {sale.name}; no new sale was created"
+            return "linked", ". ".join(filter(None, [
+                f"Linked to {sale.name}; no new sale was created", order.issue_detail]))
         return self._guarded(GROUP_SUPERVISOR, work)
 
     def action_retry_store_update(self):
@@ -385,7 +387,10 @@ class RelayOrder(models.Model):
         def work(order):
             if not order.issue_code:
                 return "no_change", "Only orders in review can be closed"
-            source = order._read_source()
+            try:
+                source = order._read_source()
+            except StoreError:  # a store that is gone must not keep its orders in the queue for ever
+                source = None
             order._report(ALL_ISSUES)
             order.write({
                 "state": "closed", "closed_by_id": user.id,

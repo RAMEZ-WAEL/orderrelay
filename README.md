@@ -145,7 +145,9 @@ out-of-order messages cannot move anything backwards.
 - Customers must be mapped. There is no catalogue sync, stock export, invoicing or refund automation.
 - Odoo and WooCommerce cannot share a transaction, and WooCommerce has no conditional update. If someone edits the order
   in the moment between the last read and the update, the update can still land. It is read back and recorded.
-- A store order that changes after import is reported, not applied.
+- A store order that changes after import is reported, not applied. One that is moved to the trash is noticed at delivery,
+  because WooCommerce leaves the trash out of its lists.
+- Store checks look back ten minutes further than the last one. If the clocks of both servers differ by more, raise the overlap.
 - The store checks run against a private network with a project-local certificate authority. A public deployment needs
   its own TLS, monitoring and backups.
 - The GitHub Actions workflow has been checked with `actionlint` and its commands run locally. It has not run on GitHub.
@@ -153,7 +155,7 @@ out-of-order messages cannot move anything backwards.
 ## Stack and licences
 
 Odoo 19.0 Community (LGPL-3), PostgreSQL 17, WordPress 7.1 (GPL-2.0-or-later), WooCommerce 11.4 (GPL-3.0-or-later),
-MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). Tests use Playwright (Apache-2.0) and pytest (MIT). They are downloaded from their publishers in pinned versions,
-used unmodified, and are not part of this repository.
+MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). Tests use Playwright (Apache-2.0) and pytest (MIT). They are
+downloaded from their publishers in pinned versions, used unmodified, and are not part of this repository.
 
 OrderRelay: all rights reserved. It is not affiliated with Odoo S.A. or Automattic. The implementation

@@ -10,10 +10,22 @@
   unchanged. It now goes to review.
 - An order cancelled on both sides, or closed by a person, was ignored when the store reopened it.
 - An order cancelled on both sides was closed even if goods had already left the warehouse.
+- An order closed by a supervisor could be imported automatically after a store outage or a second change. Now only a person
+  can import it.
+- After a partial delivery, reducing the store order to what was delivered left the order in fulfillment for ever.
+- "Changed in the store" was withdrawn when the store went back, even if the sale had been edited in the meantime. The sale
+  itself is compared now, and an edited price stops the store update.
+- An existing sale without a link was forgotten when the store cancelled the order.
+- One order that the store could not show stopped every later store check.
+- A job that killed its worker every time was repeated without end.
+- An order could not be closed while its store was unreachable.
+- With separate picking and delivery, goods still to be picked were reported as missing.
+- Two transfers validated at the same moment could both see the order as incomplete.
 - Notifications that had given up stayed "Needs attention" after the store was read successfully.
 
 ### Changed
 
+- A slow store check saves its position every 20 seconds.
 - Answers from the store are read with a size limit and a total time limit.
 - Imports stay fast in databases with many sales: the customer reference is now indexed.
 - One log line per background job, with duration and result.
