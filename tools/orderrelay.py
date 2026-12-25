@@ -208,11 +208,13 @@ class Stack:
              "-f", str(self.compose_file), *args], env=env, stdin=subprocess.DEVNULL, stdout=output,
             stderr=subprocess.STDOUT if output else None, text=True)
 
+    def sql(self, query):
+        """Plain output from Odoo's database, also while Odoo is down. Empty when there is no row or no table yet."""
+        return self.compose("exec", "-T", "odoo-db", "psql", "-U", "odoo", "-d", "orderrelay", "-tAc", query,
+                            capture=True, check=False).stdout.strip()
+
     def odoo_module_installed(self):
-        sql = "SELECT 1 FROM ir_module_module WHERE name='order_relay' AND state='installed'"
-        result = self.compose("exec", "-T", "odoo-db", "psql", "-U", "odoo", "-d", "orderrelay", "-tAc", sql,
-                              capture=True, check=False)
-        return result.stdout.strip() == "1"
+        return self.sql("SELECT 1 FROM ir_module_module WHERE name='order_relay' AND state='installed'") == "1"
 
     def bootstrap_store(self):
         output = self.compose("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "store-cli",
@@ -556,11 +558,22 @@ def break_things(checks):
     """Kill the worker, break the store and its network, deliver in parts: all on the real systems (A03 to A08)."""
     stack = checks.stack
     say("Killing Odoo while it completes a store order")
-    [prepared] = checks.live(("A08", "live, update in progress", "failures.py", "death-start"))
-    order, product = (prepared.split() + ["", ""])[:2]
-    stack.compose("kill", "--signal", "SIGKILL", "odoo", capture=True)
+    container = stack.compose("ps", "--quiet", "odoo", capture=True).stdout.strip()
+    for _ in range(3):
+        [prepared] = checks.live(("A08", "live, update in progress", "failures.py", "death-start"))
+        order, product = (prepared.split() + ["", ""])[:2]
+        subprocess.run(["docker", "kill", "--signal", "KILL", container], capture_output=True, check=True)
+        # Odoo waits 15 seconds for an answer. On a very busy machine the kill can come later than that, and then this
+        # was only a lost answer. The database tells: an update that was cut off has recorded neither result nor error.
+        cut_off = order in stack.sql(
+            "SELECT r.external_id FROM relay_outbound o JOIN relay_order r ON r.id = o.order_id "
+            "WHERE o.state = 'pending' AND o.attempts = 1 AND o.last_error IS NULL").split()
+        if cut_off:
+            break
+        say(f"Order {order}: the first attempt had ended before the kill. Again with a new order")
+        stack.compose("up", "-d", "--wait", "odoo", capture=True)
     code = stack.compose("ps", "--all", "--format", "{{.ExitCode}}", "odoo", capture=True).stdout.strip()
-    checks.record("A08", "live, Odoo killed", code == "137", f"exit code {code}")
+    checks.record("A08", "live, Odoo killed in the middle of the update", code == "137" and cut_off, f"exit code {code}")
     [unheard] = checks.live(("A03", "live, order sold while Odoo is dead", "notifications.py", "lost", product))
     stack.compose("up", "-d", "--wait", "odoo", capture=True)
 

@@ -88,8 +88,8 @@ def main(count):
     settled = time.monotonic() - delivering
     events = operator.search_read("relay.event", [mine], ["received_at", "processed_at", "outcome", "attempts", "state"])
     statuses = Counter()
-    for page in range(1, count // 100 + 2):
-        for order in fixture.store.call("GET", "/orders", params={"include": ",".join(orders), "per_page": 100, "page": page}):
+    for first in range(0, count, BATCH):  # few enough numbers to fit into an address
+        for order in fixture.store.call("GET", "/orders", params={"include": ",".join(orders[first:first + BATCH]), "per_page": BATCH}):
             statuses[order["status"]] += 1
     result = {
         "orders": count, "units": units, "notifications": len(events), "outcomes": dict(Counter(e["outcome"] for e in events)),
