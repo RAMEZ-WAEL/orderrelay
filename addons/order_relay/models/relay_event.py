@@ -15,8 +15,8 @@ class RelayEvent(models.Model):
     _description = "Store notification"
     _order = "id desc"
 
-    store_id = fields.Many2one("relay.store", required=True, index=True, readonly=True, ondelete="restrict")
-    company_id = fields.Many2one(related="store_id.company_id", store=True, index=True)
+    store_id = fields.Many2one("relay.store", required=True, readonly=True, ondelete="restrict")
+    company_id = fields.Many2one(related="store_id.company_id", store=True)
     external_id = fields.Char(required=True, readonly=True, string="Store order ID")
     order_id = fields.Many2one("relay.order", readonly=True, index="btree_not_null", ondelete="restrict")
     topic = fields.Char(required=True, readonly=True)

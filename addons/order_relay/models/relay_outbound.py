@@ -19,8 +19,8 @@ class RelayOutbound(models.Model):
     _order = "id desc"
 
     order_id = fields.Many2one("relay.order", required=True, readonly=True, ondelete="restrict")
-    store_id = fields.Many2one(related="order_id.store_id", store=True, index=True)
-    company_id = fields.Many2one(related="order_id.company_id", store=True, index=True)
+    store_id = fields.Many2one(related="order_id.store_id", store=True)
+    company_id = fields.Many2one(related="order_id.company_id", store=True)
     message = fields.Char(readonly=True)
     verified_at = fields.Datetime(readonly=True)
 

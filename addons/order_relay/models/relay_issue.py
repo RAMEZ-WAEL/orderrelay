@@ -67,8 +67,8 @@ class RelayIssue(models.Model):
     _description = "Open problem"
     _order = "order_id, id"
 
-    order_id = fields.Many2one("relay.order", required=True, index=True, ondelete="cascade", readonly=True)
-    company_id = fields.Many2one(related="order_id.company_id", store=True, index=True)
+    order_id = fields.Many2one("relay.order", required=True, ondelete="cascade", readonly=True)
+    company_id = fields.Many2one(related="order_id.company_id", store=True)
     code = fields.Selection(ISSUES, required=True, readonly=True, string="Reason", index=True)
     detail = fields.Char(required=True, readonly=True, string="Explanation")
     since = fields.Datetime(required=True, readonly=True, default=fields.Datetime.now, string="Waiting since")

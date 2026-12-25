@@ -13,7 +13,7 @@ class RelayPreview(models.Model):
     _order = "id desc"
 
     order_id = fields.Many2one("relay.order", required=True, index=True, ondelete="cascade", readonly=True)
-    company_id = fields.Many2one(related="order_id.company_id", store=True, index=True)
+    company_id = fields.Many2one(related="order_id.company_id", store=True)
     digest = fields.Char(required=True, readonly=True, help="Hash of the store content and of the planned result.")
     requested_by = fields.Many2one("res.users", required=True, readonly=True, ondelete="restrict")
     expires_at = fields.Datetime(

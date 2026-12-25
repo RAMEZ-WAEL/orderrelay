@@ -179,7 +179,7 @@ def test_counters_match_the_lists_they_open(sign_in):
     for label in ("Needs review", "In fulfillment", "Completed"):
         def compare(label=label):
             page.goto(SCREEN)
-            counter = page.get_by_role("button", name=label)
+            counter = page.locator(".o_relay_count", has_text=label)  # an order's reason can contain the same words
             count = int(counter.locator("strong").inner_text())
             counter.click()
             expect(page.locator(".o_breadcrumb")).to_contain_text(label)

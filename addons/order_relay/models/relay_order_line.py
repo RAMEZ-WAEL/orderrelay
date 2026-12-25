@@ -9,9 +9,9 @@ class RelayOrderLine(models.Model):
     _check_company_auto = True
     _order = "id"
 
-    order_id = fields.Many2one("relay.order", required=True, index=True, ondelete="cascade", readonly=True)
-    store_id = fields.Many2one(related="order_id.store_id", store=True, index=True)
-    company_id = fields.Many2one(related="order_id.company_id", store=True, index=True)
+    order_id = fields.Many2one("relay.order", required=True, ondelete="cascade", readonly=True)
+    store_id = fields.Many2one(related="order_id.store_id", store=True)
+    company_id = fields.Many2one(related="order_id.company_id", store=True)
     currency_id = fields.Many2one(related="order_id.currency_id")
     external_line_id = fields.Char(required=True, readonly=True)
     external_product_id = fields.Char(readonly=True)

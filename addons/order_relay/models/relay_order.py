@@ -45,8 +45,8 @@ class RelayOrder(models.Model):
     _check_company_auto = True
     _order = "issue_since desc nulls last, id desc"
 
-    store_id = fields.Many2one("relay.store", required=True, index=True, readonly=True, ondelete="restrict")
-    company_id = fields.Many2one(related="store_id.company_id", store=True, index=True)
+    store_id = fields.Many2one("relay.store", required=True, readonly=True, ondelete="restrict")
+    company_id = fields.Many2one(related="store_id.company_id", store=True)
     external_id = fields.Char(required=True, readonly=True, string="Store order ID")
     number = fields.Char(readonly=True, string="Store order")
     state = fields.Selection([
@@ -86,6 +86,8 @@ class RelayOrder(models.Model):
     outbound_ids = fields.One2many("relay.outbound", "order_id", readonly=True)
     preview_ids = fields.One2many("relay.preview", "order_id", readonly=True)
 
+    # No index on store_id or company_id alone: nearly every row has the same value, and without fresh statistics
+    # PostgreSQL would read the whole table through them. This constraint also serves lookups by store.
     _identity = models.Constraint("UNIQUE(store_id, external_id)", "This store order is already known.")
     _one_order_per_sale = models.Constraint("UNIQUE(sale_order_id)", "This sale is linked to another store order.")
     _external_id_format = models.Constraint("CHECK(external_id ~ '^[1-9][0-9]*$')", "Invalid store order ID.")

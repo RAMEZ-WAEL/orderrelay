@@ -9,7 +9,7 @@ class RelayLog(models.Model):
     _order = "id desc"
 
     order_id = fields.Many2one("relay.order", required=True, index=True, ondelete="cascade", readonly=True)
-    company_id = fields.Many2one(related="order_id.company_id", store=True, index=True)
+    company_id = fields.Many2one(related="order_id.company_id", store=True)
     kind = fields.Selection([
         ("info", "Information"), ("success", "Success"), ("warning", "Needs attention"), ("person", "Decision"),
     ], required=True, default="info", readonly=True)
