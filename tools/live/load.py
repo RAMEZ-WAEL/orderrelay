@@ -101,7 +101,8 @@ def main(count):
             seconds(e["received_at"], e["processed_at"]) for e in events if e["outcome"] == "imported"]),
         "delivery_seconds": round(delivered, 1), "completed_after_delivery_started_seconds": round(completed, 1),
         "orders_per_minute_delivered_to_completed": round(count / completed * 60, 1),
-        "last_echo_after_delivery_started_seconds": round(settled, 1), "store_statuses": dict(statuses), "in_review": number("relay.order", ("issue_code", "!=", False)),
+        "last_echo_after_delivery_started_seconds": round(settled, 1), "store_statuses": dict(statuses),
+        "in_review": number("relay.order", ("issue_code", "!=", False)),
         "duplicate_sales": int(fixture.measure()[0]) - count,
     }
     expect(fixture.measure() == (count, 0, count, 0, 0, 0), f"final native records: {fixture.measure()}")
