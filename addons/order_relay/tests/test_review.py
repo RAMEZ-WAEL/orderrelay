@@ -59,6 +59,66 @@ class TestReview(RelayCase):
         self.store_says(order, status="on-hold")
         self.assertEqual(str(order.issue_since), "2026-01-01 08:00:00")
 
+    # -- What the screen is told ----------------------------------------------------------------
+    def workspace(self, user=None, **options):
+        return self.env["relay.order"].with_user(user or self.viewer).get_workspace(**options)
+
+    def test_queue_tells_amount_severity_and_the_longest_wait(self):
+        blocked = self.import_order(100, lines=[(502, 0, 1, "3.20")])
+        conflict = self.import_order(101)
+        self.store_says(conflict, status="on-hold")
+        self.import_order(102)
+        conflict.issue_ids.since = "2026-01-01 08:00:00"
+        workspace = self.workspace()
+        self.assertEqual(
+            [(card["id"], card["total"], card["currency"], card["severity"]) for card in workspace["orders"]],
+            [(conflict.id, 25.0, "USD", "conflict"), (blocked.id, 3.2, "USD", "blocked")])
+        self.assertEqual(workspace["oldest"], {"id": conflict.id, "title": "#101", "since": "2026-01-01 08:00:00"})
+        self.assertEqual(self.workspace(search="no-such-order")["oldest"]["id"], conflict.id, "the header ignores the search")
+
+    def test_chosen_reason_stays_listed_after_its_last_order_was_solved(self):
+        self.assertEqual(self.workspace(issue="missing")["issues"], [{"code": "missing", "label": "Missing in Odoo", "count": 0}])
+        self.assertIsNone(self.workspace()["oldest"])
+
+    def test_store_health(self):
+        def card():
+            return self.workspace()["stores"][0]
+
+        def check():
+            self.store.with_user(self.operator).action_check_now()
+            self.drain("relay.scan")
+
+        self.assertEqual((card()["scan"], card()["last_done_at"], card()["has_credentials"]), (None, False, True))
+        self.shop.add(100, [(501, 0, 2, "12.50")])
+        check()
+        self.assertEqual((card()["scan"]["state"], card()["scan"]["flagged"]), ("done", self.binding(100).ids))
+        finished = card()["last_done_at"]
+        self.assertTrue(finished)
+        self.store.max_attempts = 1
+        self.shop.fail(503)
+        check()
+        self.assertEqual((card()["scan"]["state"], card()["last_done_at"]), ("failed", finished))
+        self.assertIn("503", card()["scan"]["error"])
+        self.store.sudo().api_key = False
+        self.assertFalse(card()["has_credentials"])
+
+    def test_each_mapping_leaves_only_the_problems_that_remain(self):
+        order = self.import_order(lines=[(501, 0, 1, "12.50"), (502, 0, 1, "3.20")], customer=99)
+        work = self.as_user(order, self.supervisor)
+        result = work.action_map_product(order.line_ids[1].id, self.pen.id)
+        self.assertEqual((result["status"], [i["code"] for i in result["detail"]["issues"]]), ("mapped", ["customer_unmapped"]))
+        self.assertIn("Map the store customer", result["message"])
+        result = work.action_map_customer(self.partner.id)
+        self.assertEqual([i["code"] for i in result["detail"]["issues"]], ["missing"])
+        self.assertFalse(self.sales(), "a mapping imports nothing by itself")
+
+    def test_mapping_is_kept_when_the_store_does_not_answer(self):
+        order = self.import_order(lines=[(502, 0, 1, "3.20")])
+        self.shop.fail(503)
+        result = self.as_user(order, self.supervisor).action_map_product(order.line_ids.id, self.pen.id)
+        self.assertEqual((result["status"], order.line_ids.product_id, order.issue_code), ("mapped", self.pen, "product_unmapped"))
+        self.assertIn("could not be read", result["message"])
+
     # -- Refunds and cancellations --------------------------------------------------------------
     def test_partial_refund_after_import_needs_a_person(self):
         order = self.import_order()

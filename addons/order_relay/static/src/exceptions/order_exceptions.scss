@@ -1,78 +1,186 @@
-// Built on Odoo's own variables, so it follows the active theme.
+// Built on Odoo's own variables, so it follows the active theme. A tone only sets a colour; an icon and
+// words always say the same.
+@mixin o-relay-tone($name) {
+    --relay-tone: #{map-get($o-theme-text-colors, $name)};
+    --relay-tint: #{rgba(map-get($o-theme-text-colors, $name), .08)};
+}
+
 .o_relay {
-    display: flex;
-    flex-direction: column;
     background-color: $o-view-background-color;
+
+    @each $name in ("success", "info", "warning", "danger") {
+        .o_relay_tone_#{$name} { @include o-relay-tone($name); }
+    }
+    .o_relay_severity_ready { @include o-relay-tone("info"); }
+    .o_relay_severity_blocked { @include o-relay-tone("warning"); }
+    .o_relay_severity_conflict, .o_relay_severity_error { @include o-relay-tone("danger"); }
 
     button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
         outline: 2px solid $o-action;
         outline-offset: 2px;
     }
+    // Odoo's own muted text stays below the contrast of 4.5:1 that small print needs, more so on a tint.
+    .text-muted, .o_relay_facts { color: rgba($o-gray-700, .92) !important; }
     h2 { font-size: 1.4rem; margin: 0; }
-    h3 { font-size: 1.05rem; margin: 0 0 .25rem; }
+    h3 { font-size: 1.05rem; margin: 0; }
     p { max-width: 70ch; }
+    .btn-link { padding: .25rem 0; border: 0; }
 }
+
+// The frame never scrolls on wide screens; the queue and the order scroll on their own.
+.o_relay_frame { display: flex; flex-direction: column; height: 100%; }
+.o_relay_error { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .75rem 1rem 0; }
+
+// -- Status header ---------------------------------------------------------------------------
 .o_relay_summary {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+    align-items: center;
     gap: .75rem 2rem;
     padding: .75rem 1rem;
     border-bottom: 1px solid $border-color;
 }
-.o_relay_counts { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
+.o_relay_counts { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
 .o_relay_count {
+    display: grid;
+    align-content: center;
+    padding: .375rem .75rem;
     border: 0;
-    padding: .25rem 0;
+    border-radius: $border-radius;
     background: none;
     color: inherit;
     text-align: start;
-    strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; margin-inline-end: .25rem; }
-    &:hover span { text-decoration: underline; }
+    strong { font-size: 1.25rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    &:hover { background-color: rgba($o-action, .07); }
 }
-.o_relay_store { display: flex; align-items: center; gap: 1rem; }
-.o_relay_body { display: grid; grid-template-columns: minmax(17rem, 23rem) minmax(0, 1fr); flex: 1; min-height: 0; }
+.o_relay_review {
+    display: flex;
+    align-items: center;
+    padding-inline-end: .75rem;
+    border-inline-start: 4px solid var(--relay-tone);
+    border-radius: $border-radius;
+    background-color: var(--relay-tint);
+    .o_relay_count { padding-block: .5rem; }
+    .o_relay_count strong { font-size: 2rem; line-height: 1; }
+    .o_relay_count span { font-weight: $font-weight-bold; }
+    i { color: var(--relay-tone); }
+}
+.o_relay_stores { display: grid; gap: .75rem; }
+.o_relay_store { display: flex; align-items: center; gap: .75rem; }
+.o_relay_store_icon { color: var(--relay-tone); font-size: 1.25rem; }
+.o_relay_store_text { flex: 1; max-width: 32rem; }
+.o_relay_store_links { display: flex; flex-wrap: wrap; column-gap: 1rem; .btn { font-size: inherit; padding-block: .2rem; } }
+
+// -- Queue -----------------------------------------------------------------------------------
+.o_relay_body { display: grid; grid-template: minmax(0, 1fr) / minmax(17rem, 23rem) minmax(0, 1fr); flex: 1; min-height: 0; }
+.o_relay_queue, .o_relay_detail { position: relative; } // contains the text for screen readers when it scrolls
 .o_relay_queue { border-inline-end: 1px solid $border-color; overflow-y: auto; }
-.o_relay_filters { display: grid; gap: .5rem; padding: 1rem; }
-.o_relay_list { list-style: none; margin: 0; padding: 0; li { border-top: 1px solid $border-color; } }
+.o_relay_filters {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: grid;
+    gap: .5rem;
+    padding: .75rem 1rem;
+    border-bottom: 1px solid $border-color;
+    background-color: $o-view-background-color;
+}
+.o_relay_list { list-style: none; margin: 0; padding: 0; li { border-bottom: 1px solid $border-color; } }
 .o_relay_card {
     display: grid;
     gap: .125rem;
     width: 100%;
-    padding: .75rem 1rem;
+    padding: .625rem 1rem;
     border: 0;
+    border-inline-start: 4px solid transparent;
     background: none;
     color: inherit;
     text-align: start;
+    scroll-margin-top: 7rem; // below the sticky filters
     &:hover { background-color: rgba($o-action, .05); }
-    &[aria-current] { background-color: rgba($o-action, .12); }
+    &[aria-current] { border-inline-start-color: $o-action; background-color: rgba($o-action, .12); }
     &:focus-visible { outline-offset: -2px !important; }
 }
-.o_relay_card_top { display: flex; justify-content: space-between; gap: .5rem; }
-.o_relay_reason { font-weight: $font-weight-bold; }
-.o_relay_detail { overflow-y: auto; padding: 1.25rem 1.5rem 3rem; &:focus { outline: none; } }
-.o_relay_back { display: none; }
-.o_relay_title { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
-.o_relay_state { border: 1px solid $border-color; border-radius: $border-radius; padding: .125rem .5rem; white-space: nowrap; }
-.o_relay_issue { background-color: rgba($warning, .14); border-radius: $border-radius; padding: .875rem 1rem; margin-bottom: 1rem; p { margin-bottom: .375rem; } }
-.o_relay_table_wrap { overflow-x: auto; }
-.o_relay_table {
-    caption { caption-side: top; color: inherit; font-weight: $font-weight-bold; padding-top: 0; }
-    td { font-variant-numeric: tabular-nums; }
-    .o_relay_proposed { background-color: rgba($success, .12); font-weight: $font-weight-bold; }
+.o_relay_card_row { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.o_relay_reason { font-weight: $font-weight-bold; > i { color: var(--relay-tone); width: 1.25rem; } }
+.o_relay_more { margin-inline-start: .375rem; padding: 0 .375rem; border: 1px solid $border-color; border-radius: $border-radius; font-size: .85em; }
+.o_relay_rest { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem 1rem; }
+.o_relay_empty { padding: 3rem 1.5rem; text-align: center; h3 { margin-bottom: .25rem; } p { margin-inline: auto; } }
+.o_relay_all_done { color: map-get($o-theme-text-colors, "success"); font-size: 2rem; margin-bottom: .5rem; }
+
+// -- One order -------------------------------------------------------------------------------
+.o_relay_detail {
+    overflow-y: auto;
+    padding: 1rem 1.5rem 3rem;
+    &:focus { outline: none; }
+    > article { max-width: 60rem; }
 }
-.o_relay_unmapped { display: block; color: $danger; font-weight: $font-weight-bold; }
+.o_relay_back { display: none; }
+.o_relay_title { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; h2:focus { outline: none; } }
+.o_relay_state { border: 1px solid $border-color; color: inherit; font-size: .85rem; }
+.o_relay_state_completed { border-color: map-get($o-theme-text-colors, "success"); color: map-get($o-theme-text-colors, "success"); }
+.o_relay_state_open, .o_relay_state_delivered { border-color: map-get($o-theme-text-colors, "info"); color: map-get($o-theme-text-colors, "info"); }
+.o_relay_facts {
+    display: flex;
+    flex-wrap: wrap;
+    margin: .125rem 0 .25rem;
+    padding: 0;
+    list-style: none;
+    li:not(:last-child)::after { content: "·"; margin-inline: .5rem; }
+}
+.o_relay_notice { margin: .75rem 0 0; }
+.o_relay_bar {
+    position: sticky;
+    top: -1rem; // against the padding of the scrolling section
+    z-index: 2;
+    margin-inline: -.25rem;
+    padding: .5rem .25rem;
+    background-color: $o-view-background-color;
+    &, form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    form { flex: 1; }
+    label { flex-basis: 100%; }
+    input { flex: 1 1 12rem; max-width: 30rem; }
+}
+.o_relay_steps { margin: .5rem 0 1rem; }
+.o_relay_step {
+    padding: .75rem 1rem;
+    border-inline-start: 4px solid var(--relay-tone);
+    border-radius: $border-radius;
+    background-color: var(--relay-tint);
+    h3 > i { color: var(--relay-tone); margin-inline-end: .5rem; }
+    p { margin-bottom: .375rem; }
+    > :last-child { margin-bottom: 0; }
+}
+.o_relay_later { margin: 0; padding: .75rem 0 0 2.25rem; li + li { margin-top: .5rem; } }
 .o_relay_map {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: .5rem;
-    margin-top: .375rem;
-    font-weight: $font-weight-normal;
-    > .o_record_selector, > input { flex: 1 1 14rem; max-width: 26rem; }
+    margin-top: .5rem;
+    .o-autocomplete--input { min-height: 2rem; }
+    > .o_record_selector { flex: 1 1 14rem; max-width: 26rem; }
 }
-.o_relay_approval, .o_relay_form { background-color: rgba($o-action, .07); border-radius: $border-radius; padding: .875rem 1rem; margin-bottom: 1rem; }
-.o_relay_actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.o_relay_map_label { flex-basis: 100%; }
+.o_relay_solved { margin: .75rem 0 1rem; i { color: map-get($o-theme-text-colors, "success"); } }
+
+.o_relay_table_wrap { overflow-x: auto; margin-bottom: 1rem; }
+.o_relay_table {
+    margin-bottom: .5rem;
+    caption { caption-side: top; padding: 0 0 .25rem; color: inherit; font-size: 1.05rem; font-weight: $font-weight-bold; }
+    th:first-child { padding-inline-start: 0; }
+    th:not(:first-child), td { text-align: end; vertical-align: top; font-variant-numeric: tabular-nums; }
+    tbody th { font-weight: $font-weight-normal; }
+    thead th { font-weight: $font-weight-bold; }
+    td { font-size: 1.1em; }
+}
+.o_relay_change {
+    max-width: 44rem;
+    .o_relay_after { background-color: rgba($o-success, .1); font-weight: $font-weight-bold; }
+}
+.o_relay_remark { display: block; color: map-get($o-theme-text-colors, "danger"); font-size: .85rem; font-weight: $font-weight-bold; }
+
 .o_relay_links {
     display: flex;
     flex-wrap: wrap;
@@ -80,26 +188,52 @@
     padding: .75rem 0;
     border-block: 1px solid $border-color;
     dt { font-weight: $font-weight-normal; font-size: .85em; }
-    dd { margin: 0; font-weight: $font-weight-bold; }
+    dd { margin: 0; font-weight: $font-weight-bold; line-height: 1.75rem; }
+    a { display: inline-block; }
 }
-.o_relay_history_head { display: flex; justify-content: space-between; align-items: center; }
+.o_relay_history_head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
 .o_relay_timeline {
-    list-style: none;
     padding: 0;
-    li { display: grid; grid-template-columns: 8rem minmax(0, 1fr) auto; gap: .75rem; padding: .4rem 0; }
-    .o_relay_success > span:first-of-type, .o_relay_person > span:first-of-type { font-weight: $font-weight-bold; }
+    list-style: none;
+    li { position: relative; display: flex; gap: .75rem; padding-bottom: 1rem; }
+    // The line that joins one entry with the next.
+    li:not(:last-child)::before { content: ""; position: absolute; top: 1.75rem; bottom: 0; inset-inline-start: .85rem; border-inline-start: 1px solid $border-color; }
+    .o_relay_kind {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 1.75rem;
+        height: 1.75rem;
+        border: 1px solid var(--relay-tone, #{$border-color});
+        border-radius: 50%;
+        color: var(--relay-tone, inherit);
+        font-size: .85rem;
+    }
+    .o_relay_kind_success { @include o-relay-tone("success"); }
+    .o_relay_kind_warning { @include o-relay-tone("warning"); }
+    .o_relay_kind_person { @include o-relay-tone("info"); }
 }
-.o_relay_empty { padding: 3rem 1.5rem; text-align: center; p { margin-inline: auto; } }
 
 @include media-breakpoint-down(md) {
+    // One thing at a time, and the page scrolls as a whole: the queue with its header, or one order.
+    .o_relay_frame { height: auto; background-color: $o-view-background-color; } // to the end of a long order
+    // Odoo's bar comes back over the page when the reader scrolls up. Here it would cover the actions and the filters.
+    .o_action:has(.o_relay) .o_control_panel.o_mobile_sticky { position: static; }
     .o_relay_body { display: block; }
-    .o_relay_queue { border-inline-end: 0; }
-    .o_relay_detail { display: none; padding: 1rem; }
+    .o_relay_queue { border-inline-end: 0; overflow: visible; }
+    .o_relay_detail { display: none; overflow: visible; padding: .5rem 1rem 3rem; }
     .o_relay_has_selection {
-        .o_relay_queue { display: none; }
+        .o_relay_queue, .o_relay_summary { display: none; }
         .o_relay_detail { display: block; }
     }
     .o_relay_back { display: inline-block; }
-    .o_relay_store { width: 100%; justify-content: space-between; }
-    .o_relay_timeline li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .o_relay_bar { top: 0; }
+    .o_relay_table th, .o_relay_table td { padding-inline: .3rem; }
+    .o_relay_stores, .o_relay_store { width: 100%; }
+    .o_relay_counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+    .o_relay_count { align-content: start; }
+    .o_relay_review { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .o_relay .fa-spin { animation: none; }
 }
