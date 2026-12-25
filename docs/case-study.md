@@ -44,6 +44,16 @@ word, a reopened order nobody looked at.
 Version 1.1 stores each problem as its own row, and every check may withdraw only what it is able to judge. The rule is
 enforced in one method, and an update from a filled version 1.0 database was tested.
 
+## The question a green test run did not ask
+
+All 112 addon tests passed before this project was published. A last review asked what else a person can change in a WooCommerce
+order after the import, and tried it. Quantities, prices, refunds and status were covered. The *customer* was not: the change was
+noticed, compared by products and total, found equal, and accepted. The goods would have gone to the first customer.
+
+The obvious fix, "the customer must be the same", would have been wrong too. WooCommerce moves the orders of a guest to the account
+this guest opens later, so harmless orders would have filled the review queue. Version 1.1.2 stops a real change of customer, lets
+that case pass, and has a test for each. The same review found a warehouse setting under which nothing could be imported at all.
+
 ## How it was tested
 
 The hard part of an integration is what happens when the other side misbehaves. So the other side was made to misbehave:
@@ -62,7 +72,7 @@ WooCommerce offers no conditional update, so an edit in the moment between the l
 Taxes, shipping, discounts and refunds go to a person. Metrics and alerts for operations are missing. For a business that
 needs those today, an established connector is the better choice.
 
-## Working with AI
+## How it was built
 
-Tests, failure scenarios and reviews were used to find what the generated code got wrong. The defects found that way are
-listed in [verification](verification.md#defects-found).
+scenarios and reviews were used to find what was still wrong. The defects found that way are listed in
+[verification](verification.md#defects-found).

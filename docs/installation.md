@@ -60,7 +60,7 @@ imports, store updates and store checks do not wait for each other.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| When stock is short | Hold for review | Or import and let the transfer wait for stock |
+| When stock is short | Hold for review | Or import and let the transfer wait for stock. With **Hold for review** the import reserves the goods itself, whatever the warehouse is set to do |
 | Pricelist | – | Only if the store sells in another currency than the company's |
 | Check every | 30 minutes | Pause between scheduled store checks |
 | Overlap | 10 minutes | How far each check reaches back before the last finished one |

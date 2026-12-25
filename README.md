@@ -1,12 +1,14 @@
 # OrderRelay
 
+[![CI](https://github.com/RAMEZ-WAEL/orderrelay/actions/workflows/ci.yml/badge.svg)](https://github.com/RAMEZ-WAEL/orderrelay/actions/workflows/ci.yml)
+
 **Every paid WooCommerce order becomes exactly one Odoo sale, and the ones that go missing are found and recovered safely.**
 
 OrderRelay is an Odoo 19 Community addon with a real, locally running WooCommerce store. It imports orders, lets the
 warehouse deliver them in standard Odoo, and marks the store order completed only after full delivery. When a
 notification is repeated, late or lost, the result does not change: one order, one sale, one transfer.
 
-![Preview of a recovered order: 2 ordered, 10 free now, 8 free after import](docs/images/recovery-preview.png)
+![A lost order is found by a store check, previewed, approved, and becomes one confirmed sale. Then a supervisor maps an unknown product](docs/images/walkthrough.gif)
 
 This is a portfolio project that runs on your machine with synthetic data. It has not been used in production.
 
@@ -60,8 +62,10 @@ The first start downloads several images. Without Make, use `python3 tools/order
 | Warehouse validates delivery | 1 | 1 done | 8 | 0 | 8 |
 | One late notification | 1 | 1 done | 8 | 0 | 8 |
 
-`make recover` prepares the opposite problem, an order Odoo never heard about. The [demo script](docs/demo.md) has the
-exact clicks and a [31-second recording](docs/images/walkthrough.webm).
+`make recover` prepares the opposite problem, an order Odoo never heard about. The recording at the top shows its recovery; the
+[demo script](docs/demo.md) has the exact clicks. Nothing changes before a person has seen what the import would do:
+
+![Preview of a recovered order: 2 ordered, 10 free now, 8 free after import](docs/images/recovery-preview.png)
 
 ## How it works
 
@@ -142,7 +146,8 @@ out-of-order messages cannot move anything backwards.
 
 - One warehouse and one currency per store. Shipping fees, coupons, taxes, refunds and unusual quantities are sent to
   review and never imported automatically.
-- Customers must be mapped. There is no catalogue sync, stock export, invoicing or refund automation.
+- Customers must be mapped, and the goods go to the address of the mapped Odoo contact. The delivery address typed into the store is
+  not read. There is no catalogue sync, stock export, invoicing or refund automation.
 - Odoo and WooCommerce cannot share a transaction, and WooCommerce has no conditional update. If someone edits the order
   in the moment between the last read and the update, the update can still land. It is read back and recorded.
 - A store order that changes after import is reported, not applied. One that is moved to the trash is noticed at delivery,
@@ -150,12 +155,19 @@ out-of-order messages cannot move anything backwards.
 - Store checks look back ten minutes further than the last one. If the clocks of both servers differ by more, raise the overlap.
 - The store checks run against a private network with a project-local certificate authority. A public deployment needs
   its own TLS, monitoring and backups.
-- The GitHub Actions workflow has been checked with `actionlint` and its commands run locally. It has not run on GitHub.
 
-## Stack and licences
+## Stack
 
 Odoo 19.0 Community (LGPL-3), PostgreSQL 17, WordPress 7.1 (GPL-2.0-or-later), WooCommerce 11.4 (GPL-3.0-or-later),
 MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). Tests use Playwright (Apache-2.0) and pytest (MIT). They are
-downloaded from their publishers in pinned versions, used unmodified, and are not part of this repository.
+downloaded from their publishers in pinned versions, used unmodified, and keep their own licenses. OrderRelay is not affiliated
+with Odoo S.A. or Automattic.
 
-OrderRelay: all rights reserved. It is not affiliated with Odoo S.A. or Automattic. The implementation
+## How this was built
+
+checks are written down in [docs](docs/), so you can judge the result yourself.
+
+## Copyright
+
+Copyright (c) 2026 Ramez Wael. All rights reserved. The code is published for viewing as a portfolio project. The tools it
+runs with are not part of this repository.

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.2
+
+Addon version 19.0.1.1.2. No manual step is needed for the update.
+
+### Fixed
+
+- When somebody assigned a store order to another customer after the import, the change was accepted without a word, and the goods
+  went to the first customer. It now goes to review, and the store update waits. An order that WooCommerce moves from a guest to the
+  account this guest opened later is still accepted.
+- An existing sale of another customer could be linked, if its reference, products and total were right.
+- A warehouse that reserves by hand or shortly before the delivery date could not import anything: every order stopped with
+  "Not enough stock", although there was enough. An order that is held for stock is now reserved during the import.
+- When a finished transfer was corrected before the store was told, the store update stopped with a wrong reason. It now names the
+  quantities.
+
 ## 1.1.1
 
 Maintenance of the tools around the addon. The addon itself is unchanged and keeps its version 19.0.1.1.0, so an installed 1.1.0

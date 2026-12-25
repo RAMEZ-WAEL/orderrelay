@@ -106,4 +106,15 @@ Found while preparing 1.1.1:
 | Reading the Compose files | Fixed processor limits above what small machines have, which Docker refuses | The limits follow the machine; tested by [`test_limits.py`](../tests/tools/test_limits.py) |
 | Reading the documentation of `upload-artifact` | The workflow would have uploaded no report, because hidden folders are skipped | Hidden files are included for the two paths concerned |
 
+Found while preparing 1.1.2:
+
+| Found by | Defect | Fix |
+| --- | --- | --- |
+| Trying unusual sequences | A store order given to another customer after the import was accepted, and the goods went to the first customer | It goes to review and the store update waits. Orders that WooCommerce moves from a guest to a new account still pass |
+| Trying unusual sequences | An existing sale of another customer could be linked | The customer has to fit as well |
+| Trying unusual sequences | With a warehouse that reserves by hand or by date, every import stopped with "Not enough stock" | An order that is held for stock is reserved during the import |
+| Trying unusual sequences | A transfer corrected before the store update stopped it with a wrong reason | The reason names the quantities |
+
+Each of these was reproduced by a test that failed before the fix.
+
 by a test that failed before the fix.

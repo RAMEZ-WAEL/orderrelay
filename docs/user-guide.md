@@ -54,7 +54,7 @@ The order arrives as a confirmed sale with a reserved transfer.
 | **Missing in Odoo** | Preview and approve the import |
 | **Product not mapped**, **Customer not mapped** | Supervisor: choose the Odoo record and click **Save mapping**. Operator: click **Request mapping** |
 | **Not enough stock** | Receive or count stock, then preview again |
-| **Possible existing sale** | Supervisor: check it and click **Link existing sale**. It must match the store order exactly |
+| **Possible existing sale** | Supervisor: check it and click **Link existing sale**. It must match the store order exactly, including the customer |
 | **Quantity not supported**, **Totals do not agree** | Correct the order in the store, then preview again |
 | **Charges or refunds not supported**, **Currency not supported** | Handle the order by hand. A supervisor then clicks **Close order** and gives a reason |
 | **Store status conflict**, **Changed in the store**, **Completed before delivery** | Decide with the customer, correct the sale or the store order, then **Check again** |
@@ -66,6 +66,11 @@ The order arrives as a confirmed sale with a reserved transfer.
 
 **Close order** ends the automation for this order. The sale, the stock and the store stay as they are. If the store order
 changes later, it returns to review.
+
+**If the customer of a store order changed** after the import, the reason is **Changed in the store** and the explanation names the
+new store customer. Cancel the sale, set it back to quotation, choose the right customer, make sure that
+prices and taxes are still those of the store order, confirm it, and click **Check again**. If it
+is the same company with a new store account, a supervisor adds a customer mapping for that account instead.
 
 ## Deliver
 

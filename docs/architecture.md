@@ -200,4 +200,4 @@ relay state current after a transfer changes, or show a name.
 They are stored unencrypted in the database, like other Odoo credentials, so database access must be protected.
 
 **Personal data.** Names, addresses, e-mail and phone numbers are dropped while an order is parsed. They never reach
-OrderRelay's tables, the log or the browser.
+OrderRelay's tables, the log or the browser. The warehouse ships to the address of the mapped Odoo contact.

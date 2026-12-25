@@ -1,7 +1,7 @@
 {
     "name": "OrderRelay for WooCommerce",
     "summary": "Import each WooCommerce order exactly once, and repair what notifications missed",
-    "version": "19.0.1.1.0",
+    "version": "19.0.1.1.2",
     "category": "Sales/Sales",
     "author": "Ramez Wael",
     "license": "Other proprietary",
