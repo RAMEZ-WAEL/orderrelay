@@ -22,6 +22,7 @@
 | A port is busy | The next free port is chosen on the first start. `make credentials` shows the address in use |
 | `make demo` stops with "Not ready" or a failed container | `make doctor`, then `docker compose ls` for this copy's project name and `docker compose -p <name> logs <service>` |
 | A store check takes long | The store database is slow on a busy disk. Close other heavy programs |
+| "ORDERRELAY_CPUS is the most processors one service may use" | The variable holds something else than a number from 0.1 up. Correct it or remove it |
 | You want a fresh start | `make remove`, then `make demo` |
 
 ## Where to look

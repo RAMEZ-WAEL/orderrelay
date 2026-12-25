@@ -3,7 +3,7 @@
 | Command | Checks | Needs |
 | --- | --- | --- |
 | `make lint` | Python, PHP, JavaScript, XML and the workflow file | Docker |
-| `make test` | Installation in an empty database, then all addon tests | Docker, 2 GB memory |
+| `make test` | The tools' own tests, installation in an empty database, then all addon tests | Docker, 2 GB memory |
 | `make verify` | Everything required, in fresh stacks: addon tests, real store, failures, browser | Docker, 3 GB memory |
 | `make package` | The published archive, unpacked in a new directory | A clean Git tree |
 | `python3 tools/orderrelay.py workload --orders 500` | Speed and consistency with many orders, in-memory store | Docker |
@@ -17,6 +17,8 @@ Results of the last run are in [verification](verification.md), measurements in 
 - **Addon tests** ([`tests/`](../addons/order_relay/tests)) use real Odoo and PostgreSQL. The store is replaced by
   [`fake_store.py`](../addons/order_relay/tests/fake_store.py), which behaves like the REST API and can fail in many ways.
   [`test_concurrency.py`](../addons/order_relay/tests/test_concurrency.py) commits for real and lets transactions race.
+- **Tool tests** ([`tests/tools/`](../tests/tools)) check the processor limits and the waiting in `tools/orderrelay.py`. They need only
+  Python: `python3 -m unittest discover -s tests/tools`.
 - **Live checks** ([`tools/live/`](../tools/live)) use real WooCommerce, its own notifications, TLS and Odoo's scheduled worker.
 - **Browser tests** ([`tests/e2e/`](../tests/e2e)) use Chromium on the live systems, for each role, wide and narrow.
 
@@ -33,9 +35,14 @@ Results of the last run are in [verification](verification.md), measurements in 
 
 The heavy parts of `make verify` run one after the other. Every service with real work has a limit for memory and processor, the
 database of the addon tests may use 2 GB of memory, and one measurement takes at most 1,000 orders. `verify`, `workload`, `load` and
-`package` refuse to start with less than 3 GB of free memory or 8 GB of free disk. The processor limits
-adapt to the machine; `ORDERRELAY_CPUS=1.5 make verify` lowers them to 1.5 per service. Disk speed is not limited: on a shared disk, a slowed
-container can hold up the others. Start only one of these commands at a time.
+`package` refuse to start with less than 3 GB of free memory or 8 GB of free disk. Disk speed is not limited: on a shared disk, a slowed container can hold up the others. Start only one of these
+commands at a time.
+
+The processor limits follow the number of processors Docker has. To leave more for other work, set the most that one service may
+use, for example `ORDERRELAY_CPUS=1.5 make verify`. `make doctor` shows the value in use.
+
+Nothing waits without an end. A test group or scenario is stopped after 20 minutes and any other step after an hour, and both count
+as failed.
 
 ## Break the store yourself
 

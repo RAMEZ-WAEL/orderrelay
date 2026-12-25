@@ -2,8 +2,17 @@
 
 ## 1.1.1
 
-- The processor limits of the local stacks adapt to the machine. In 1.1.0 Docker refused to start some containers with fewer
-  than four processors. `ORDERRELAY_CPUS` sets a lower ceiling.
+Maintenance of the tools around the addon. The addon itself is unchanged and keeps its version 19.0.1.1.0, so an installed 1.1.0
+needs no update.
+
+- The processor limits of the local stacks adapt to the machine. In 1.1.0 they were fixed, and Docker refuses a limit above the
+  number of processors it has: with fewer than four, `make test` and `make verify` could not start. `ORDERRELAY_CPUS` lowers the
+  limits further, and a wrong value is refused with an explanation.
+- On small machines the addon tests run in smaller groups, one per processor.
+- Every command, test group and scenario has a time limit. One that takes too long is stopped and reported as failed.
+- The store's queue service stops at once when asked, and gives up if WooCommerce never becomes active.
+- The GitHub workflow uses `actions/checkout` 7.0.1 and `actions/upload-artifact` 7.0.2, pinned to their commits. Its reports were
+  skipped before, because they are in a hidden folder.
 
 ## 1.1.0
 

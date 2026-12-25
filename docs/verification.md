@@ -6,13 +6,13 @@ WooCommerce again, and runs every check. It fails if a check fails or does not r
 | | |
 | --- | --- |
 | Result | All required checks passed |
-| Finished | 2026-12-25 05:54 UTC, after 823 seconds |
+| Finished | 2026-12-25 07:24 UTC, after 905 seconds, with `ORDERRELAY_CPUS=2`: at most two processors for one service |
+| Source hash | `50d34691542342e672f7e0ac24419fc9772b8b717178491b0e02142935facd40` |
 | Machine | AMD Ryzen 7 2700X (16 threads), 24 GB memory, Linux, Docker 29.10.1, shared with other work |
 | Versions | Odoo 19.0-20261215, PostgreSQL 17.12, WooCommerce 11.4.1, WordPress 7.1.5, MariaDB 11.8.10, Playwright 1.66.1 |
 
-After this run only the tools and the resource limits of the stacks changed, not the addon. The packaged archive runs all checks
-again from a new directory (A12). Its result, with the hash of the exact source, is in `release-receipt.json`, delivered next to
-the archive.
+The packaged archive runs all checks again from a new directory, with the limits chosen by the tool itself (A12). Its result is in
+`release-receipt.json`, delivered next to the archive.
 
 ## Two kinds of evidence
 
@@ -41,16 +41,16 @@ To repeat only these checks: `python3 tools/orderrelay.py verify --keep`, then `
 | A05 | A missed order is found, previewed without effect, and imported once when approved twice | `imported`, then `no_change`. Also after an outage of Odoo, and after an outage of the store in which the retry limit was reached | Live: `checks.py`, `notifications.py`. Browser: `test_operator_recovers_a_missed_order` | PASS |
 | A06 | An unmapped line holds the whole order until a supervisor maps it, and an outdated preview cannot be approved | Both lines in one sale. An order that changed from 4 to 3 units after its preview was refused, and imported once after a new preview | Browser: `test_supervisor_maps_what_the_operator_could_not`. Live: `checks.py stale` | PASS |
 | A07 | Cancelled, returned, refunded, short and partly delivered orders never complete the store order | After 1 of 3 units no write; the backorder completed the order with one. Cancelled, returned and partly refunded orders went to review with 0 writes. Two independent problems were solved in both orders, and each stayed until it was solved itself | Live: `fulfillment.py`. Addon tests: `test_import.py`, `test_review.py`, `test_sequences.py` | PASS |
-| A08 | Lost answers, refusals, nonsense, a dead worker and retry limits end verified or in review | Lost answer: 2 attempts, 1 write. HTTP 503: gave up after 3 answers, and the operator's retry completed it once. HTTP 400: 1 attempt, no repeat. Killed worker: taken over 30 seconds after its lease ended, 1 write | Live: `failures.py`. Addon tests: `test_outbound.py` | PASS |
+| A08 | Lost answers, refusals, nonsense, a dead worker and retry limits end verified or in review | Lost answer: 2 attempts, 1 write. HTTP 503: gave up after 3 answers, and the operator's retry completed it once. HTTP 400: 1 attempt, no repeat. Killed worker: taken over 13 seconds after its lease ended, 1 write | Live: `failures.py`. Addon tests: `test_outbound.py` | PASS |
 | A09 | Several pages, an interruption and equal timestamps lose nothing | 5 unannounced orders found over 5 real pages of 2; 8 orders compared | Live: `checks.py paging`. Interruption and equal timestamps: `test_reconcile.py` | PASS |
 | A10 | Bad signatures, malformed messages, wrong roles, direct writes and other companies are refused | 11 live boundaries held | Live: `checks.py boundaries`. Addon tests: `test_access.py`, `test_webhook.py` | PASS |
 | A11 | Recovery and refusal work in a browser, wide and narrow, without console errors | 18 of 18 passed | Browser: [`test_order_exceptions.py`](../tests/e2e/test_order_exceptions.py) | PASS |
 | A12 | The archive works from a new directory with new ports and volumes | See the release receipt | `make package` | Separate |
 
-Tests: 112 addon tests and 18 browser tests ran. None were skipped.
+Tests: 9 tool tests, 112 addon tests and 18 browser tests ran. None were skipped.
 
 An update of a filled 1.0.0 database to this version (`python3 tools/orderrelay.py upgrade --from <1.0.0 archive>`) left all 5 orders
-unchanged, kept both open problems, and the unfinished work continued.
+unchanged, kept both open problems, and the unfinished work continued. This was run for 1.1.0, whose addon is identical.
 
 ## Workload
 
@@ -61,7 +61,8 @@ Larger runs, up to 1,000 orders in the real store, are in [performance](performa
 
 ## Not verified
 
-- **GitHub Actions has not run.** The workflow passes `actionlint` and calls the same `make` commands used here.
+- **GitHub Actions: NOT RUN.** The workflow passes `actionlint` and calls the same `make` commands used here.
+- A computer that really has two processors was not used. The limit of two per service was tested on one with 16.
 - The live worker death is a killed Odoo container. A power cut of the database server was not tried.
 - A store edit in the moment between the last read and the update cannot be prevented. See [decisions](decisions.md).
 - Tested with Chromium only. Keyboard use and labels are tested; a screen reader was not used.
@@ -97,5 +98,12 @@ Found while preparing 1.1.0:
 | Independent review | With separate picking and delivery, goods still to be picked were reported as missing | Every open transfer counts |
 | Independent review | Two transfers validated at the same moment could both see the order as incomplete | The lock now makes the second transaction start again with current data |
 | Table statistics under load | Indexes on store and company made PostgreSQL read whole tables | Removed, see [performance](performance.md) |
+
+Found while preparing 1.1.1:
+
+| Found by | Defect | Fix |
+| --- | --- | --- |
+| Reading the Compose files | Fixed processor limits above what small machines have, which Docker refuses | The limits follow the machine; tested by [`test_limits.py`](../tests/tools/test_limits.py) |
+| Reading the documentation of `upload-artifact` | The workflow would have uploaded no report, because hidden folders are skipped | Hidden files are included for the two paths concerned |
 
 by a test that failed before the fix.
