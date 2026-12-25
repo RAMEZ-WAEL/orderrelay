@@ -26,7 +26,15 @@ Results of the last run are in [verification](verification.md), measurements in 
 - `make verify` reads the list of live scenarios from the scripts and fails if one was not started.
 - Browser tests fail on any console error that the test does not expect. Skipped tests count as failures.
 - Writes to the store are counted by the store, not by Odoo.
-- Nothing is retried until it passes.
+- Nothing is retried until it passes. One scenario starts again if its own condition was missed: Odoo has to die *during* an
+  update, and the database shows whether it did.
+
+## Use of the machine
+
+The heavy parts of `make verify` run one after the other. Every service with real work has a limit for memory and processor, the
+database of the addon tests may use 2 GB of memory, and one measurement takes at most 1,000 orders. `verify`, `workload`, `load` and
+`package` refuse to start with less than 3 GB of free memory or 8 GB of free disk. Disk speed is not limited: on a shared disk, a slowed
+container can hold up the others. Start only one of these commands at a time.
 
 ## Break the store yourself
 

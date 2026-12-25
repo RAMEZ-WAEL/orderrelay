@@ -4,8 +4,10 @@ services:
   db:
     image: postgres:17.12-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
     environment: {POSTGRES_USER: odoo, POSTGRES_PASSWORD: odoo, POSTGRES_DB: postgres}
-    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-    tmpfs: [/var/lib/postgresql/data]
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
+    tmpfs: ["/var/lib/postgresql/data:size=2g"]  # memory, so it needs an end
+    mem_limit: 2500m
+    cpus: 4
     networks: [unit]
     healthcheck:
       test: [CMD-SHELL, pg_isready -U odoo -d postgres]
@@ -19,5 +21,6 @@ services:
     volumes: ["../addons:/mnt/extra-addons:ro"]
     networks: [unit]
     mem_limit: 1500m
+    cpus: 1  # up to four of these run side by side
 networks:
   unit: {internal: true}

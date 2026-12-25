@@ -29,6 +29,8 @@
 - Answers from the store are read with a size limit and a total time limit.
 - Imports stay fast in databases with many sales: the customer reference is now indexed.
 - One log line per background job, with duration and result.
+- The local stacks have limits for memory and processor, and heavy commands check for free room first.
+- `python3 tools/orderrelay.py --mode test remove` removes only the test stack. It used to remove the demo too.
 
 ### Update
 

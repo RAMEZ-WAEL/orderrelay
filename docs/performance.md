@@ -87,6 +87,9 @@ The first two rows are the reason for the change. The last two vary too much bet
 
 ## Limits
 
+- These runs were made before the stacks got processor limits (2 cores each for Odoo, the store and the databases). The highest
+  use seen was below that, but the runs were not repeated with them.
+
 - Import time per order still rises somewhat between 500 and 1,000 orders. The addon's own queries do not grow in number;
   the remaining cause was not isolated.
 - One store and one product were used. Many products, large orders and several stores were not measured.

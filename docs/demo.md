@@ -7,8 +7,8 @@
 > one sale, however often the store repeats itself. It also compares both systems, finds the orders that went missing, and
 > shows a person what recovery will do before anything changes. I can show you both failures live.
 
-[Watch the browser part](images/walkthrough.webm) (31 seconds, silent). It was recorded on the live demo. Sign-in and one
-wait for a busy disk were cut out.
+[Watch the browser part](images/walkthrough.webm) (31 seconds, silent). It was recorded on the live demo. The two sign-ins
+were cut out.
 
 ## Before you start
 

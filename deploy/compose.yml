@@ -45,7 +45,10 @@ x-store-cli: &store-cli
     <<: *store-env
     HOME: /tmp
   networks: [private]
+  mem_limit: 512m
+  cpus: 1
 
+# Every service has a limit for memory and processor, so a load test cannot take the whole machine.
 services:
   odoo-db:
     image: postgres:17.12-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
@@ -55,6 +58,8 @@ services:
       POSTGRES_DB: postgres
     volumes: [odoo-db:/var/lib/postgresql/data]
     networks: [private]
+    mem_limit: 1g
+    cpus: 2
     healthcheck:
       test: [CMD-SHELL, pg_isready -U odoo -d postgres]
       interval: 2s
@@ -70,6 +75,7 @@ services:
     depends_on:
       odoo-db: {condition: service_healthy}
     mem_limit: 2g
+    cpus: 2
     healthcheck:
       test: [CMD-SHELL, "curl -fs http://127.0.0.1:8069/web/health >/dev/null"]
       interval: 3s
@@ -89,6 +95,7 @@ services:
     volumes: [store-db:/var/lib/mysql]
     networks: [private]
     mem_limit: 512m
+    cpus: 2
     healthcheck:
       test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
       interval: 2s
@@ -103,6 +110,7 @@ services:
     volumes: *store-volumes
     networks: [private]
     mem_limit: 1g
+    cpus: 2
     depends_on:
       store-db: {condition: service_healthy}
     healthcheck:
@@ -196,6 +204,8 @@ services:
     build: ./browser
     profiles: [tools]
     ipc: host
+    mem_limit: 3g
+    cpus: 4
     user: ${HOST_USER}  # so the screenshots belong to the person who ran the tests
     entrypoint: [python3, -m, pytest, -p, no:cacheprovider, -q, --tb=short, -n, "3", --durations=8]
     working_dir: /e2e

@@ -39,6 +39,7 @@ SHARDS = (
 )
 PREFERRED_PORTS = {"demo": (28069, 28080), "test": (28169, 28180)}
 MIN_FREE_MEMORY_MB, MIN_FREE_DISK_GB = 3000, 8
+MAX_ORDERS = 1000  # of one measurement; it shares the machine with other work
 SERVICES = ("odoo", "store", "store-scheduler", "gateway")
 
 
@@ -291,13 +292,9 @@ def doctor(args):
         check(f"Port {port}", up or free or not stack.env_file.exists(),
               "in use by this stack" if up else "free" if free else "busy" if stack.env_file.exists()
               else "busy, the next free port will be used")
-    try:
-        meminfo = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
-        available = int(meminfo["MemAvailable"].split()[0]) // 1024
-        check("Available memory", up or available >= MIN_FREE_MEMORY_MB,
-              f"{available} MB (needs {MIN_FREE_MEMORY_MB})", required=False)
-    except (OSError, KeyError):
-        check("Available memory", True, "not measurable on this platform", required=False)
+    available = available_memory_mb()
+    check("Available memory", up or available is None or available >= MIN_FREE_MEMORY_MB,
+          "not measurable on this platform" if available is None else f"{available} MB (needs {MIN_FREE_MEMORY_MB})", required=False)
     disk = shutil.disk_usage(ROOT).free // 2**30
     check("Free disk", disk >= MIN_FREE_DISK_GB, f"{disk} GB (needs {MIN_FREE_DISK_GB} on first run)")
     print(f"  info  Compose project: {stack.project}")
@@ -448,8 +445,32 @@ def save_result(name, result):
     say(f"Saved in {target}")
 
 
+def available_memory_mb():
+    try:
+        meminfo = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        return int(meminfo["MemAvailable"].split()[0]) // 1024
+    except (OSError, KeyError):
+        return None  # not measurable on this platform
+
+
+def require_resources():
+    """Refuse heavy work on a machine without room for it."""
+    memory, disk = available_memory_mb(), shutil.disk_usage(ROOT).free // 2**30
+    if disk < MIN_FREE_DISK_GB or (memory is not None and memory < MIN_FREE_MEMORY_MB):
+        raise Failure(f"Too little room for this: {memory} MB memory and {disk} GB disk are free, "
+                      f"{MIN_FREE_MEMORY_MB} MB and {MIN_FREE_DISK_GB} GB are needed")
+
+
+def order_count(text):
+    count = int(text)
+    if not 1 <= count <= MAX_ORDERS:
+        raise argparse.ArgumentTypeError(f"between 1 and {MAX_ORDERS}")
+    return count
+
+
 def workload(args):
     """Many orders against the in-memory store: measures Odoo, PostgreSQL and the addon, not WooCommerce."""
+    require_resources()
     with AddonStack().ready(keep=args.reuse) as stack:
         say(f"{args.orders} orders, {args.orders * 5} notifications, store answers in {args.answer_ms} ms")
         stack.new_database("relay_workload", template="relay_base")
@@ -628,6 +649,7 @@ def failures(args):
 
 def load(args):
     """Many orders in the real store of the running test stack, with the use of memory and processor."""
+    require_resources()
     stack = Stack("test")
     stack.require_running()
     peaks, stop = {}, threading.Event()
@@ -663,62 +685,57 @@ def verify(args):
     checks = Checks(stack)
     results, record, live = checks.results, checks.record, checks.live
 
+    require_resources()
+    # One heavy part after the other: this shares the machine with other work.
+    unit = subprocess.run([sys.executable, __file__, "test"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    output = unit.stdout
+    print(output)
+    ran = re.search(r"^\[.*\] (\d+) tests ran$", output, re.M)  # the total, not one group
+    discovered = sum(discover_tests().values())
+    unit_ok = unit.returncode == 0 and ran and int(ran[1]) == discovered
+    for check in ("A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"):
+        record(check, "addon tests, in-memory store", unit_ok, f"{ran[1] if ran else 0} of {discovered} ran")
+    workload = re.search(r"WORKLOAD .*", output)
+    record("Workload", "simulator, not live throughput", unit_ok and workload, workload[0] if workload else "")
+
     say("Removing the previous test stack, then installing from nothing")
     stack.destroy()
-    unit = subprocess.Popen([sys.executable, __file__, "test"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    try:
-        stack.bring_up()
-        if stack.live("blocked.py"):
-            raise Failure("The walkthrough order could not be prepared")
-        images = subprocess.Popen(
-            ["docker", "build", "-q", "-t", f"{stack.project}-browser", str(ROOT / "deploy/browser")],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        output = unit.communicate()[0]
-        print(output)
-        ran = re.search(r"^\[.*\] (\d+) tests ran$", output, re.M)  # the total, not one group
-        discovered = sum(discover_tests().values())
-        unit_ok = unit.returncode == 0 and ran and int(ran[1]) == discovered
-        for check in ("A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"):
-            record(check, "addon tests, in-memory store", unit_ok, f"{ran[1] if ran else 0} of {discovered} ran")
-        workload = re.search(r"WORKLOAD .*", output)
-        record("Workload", "simulator, not live throughput", unit_ok and workload, workload[0] if workload else "")
+    stack.bring_up()
+    if stack.live("blocked.py"):
+        raise Failure("The walkthrough order could not be prepared")
+    say("Live scenarios against the real store")
+    live(("A02", "one real order end to end", "first_order.py"),
+         ("A03", "live, ten notifications and a late replay", "replay.py"),
+         ("A10", "live boundaries", "checks.py", "boundaries"))
+    live(("A09", "live paging", "checks.py", "paging"))  # alone: it changes the page size and the checkpoint
+    say("Taking Odoo down while the store keeps selling")
+    stack.compose("stop", "odoo", capture=True)
+    [order] = live(("A05", "order placed during an outage", "checks.py", "outage-order"))
+    stack.compose("up", "-d", "--wait", "odoo", capture=True)
+    live(("A05", "live recovery after the outage", "checks.py", "outage-recover", order))
+    break_things(checks)
 
-        say("Live scenarios against the real store")
-        live(("A02", "one real order end to end", "first_order.py"),
-             ("A03", "live, ten notifications and a late replay", "replay.py"),
-             ("A10", "live boundaries", "checks.py", "boundaries"))
-        live(("A09", "live paging", "checks.py", "paging"))  # alone: it changes the page size and the checkpoint
-        say("Taking Odoo down while the store keeps selling")
-        stack.compose("stop", "odoo", capture=True)
-        [order] = live(("A05", "order placed during an outage", "checks.py", "outage-order"))
-        stack.compose("up", "-d", "--wait", "odoo", capture=True)
-        live(("A05", "live recovery after the outage", "checks.py", "outage-recover", order))
-        break_things(checks)
+    say("Updating the module and bootstrapping a second time")
+    [before] = live(("A01", "state before", "checks.py", "state"))
+    stack.bring_up()
+    stack.live("blocked.py")
+    [after] = live(("A01", "state after", "checks.py", "state"))
+    checks.require_commands("checks.py", "failures.py", "fulfillment.py", "notifications.py")
+    record("A01", "bindings, subscriptions and seeds unchanged", before == after and
+           json.loads(after)["topics"] == ["order.created", "order.updated"])
 
-        say("Updating the module and bootstrapping a second time")
-        [before] = live(("A01", "state before", "checks.py", "state"))
-        stack.bring_up()
-        stack.live("blocked.py")
-        [after] = live(("A01", "state after", "checks.py", "state"))
-        checks.require_commands("checks.py", "failures.py", "fulfillment.py", "notifications.py")
-        record("A01", "bindings, subscriptions and seeds unchanged", before == after and
-               json.loads(after)["topics"] == ["order.created", "order.updated"])
-
-        say("Browser")
-        if images.wait():
-            raise Failure("The browser image could not be built")
-        browser = stack.compose("run", "--rm", "--no-deps", "-T", "browser", capture=True, check=False).stdout
-        passed = re.search(r"(\d+) passed", browser)
-        wanted = (ROOT / "tests/e2e/test_order_exceptions.py").read_text().count("\ndef test_")
-        browser_ok = passed and int(passed[1]) == wanted and "failed" not in browser and "skipped" not in browser
-        if not browser_ok:
-            print(browser[-4000:])
-        for check in ("A05", "A06", "A11"):
-            record(check, "browser on the live systems", browser_ok, f"{passed[1] if passed else 0} of {wanted} passed")
-    finally:
-        if unit.poll() is None:
-            unit.terminate()
-            unit.wait()
+    say("Browser")
+    if subprocess.run(["docker", "build", "-q", "-t", f"{stack.project}-browser", str(ROOT / "deploy/browser")],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+        raise Failure("The browser image could not be built")
+    browser = stack.compose("run", "--rm", "--no-deps", "-T", "browser", capture=True, check=False).stdout
+    passed = re.search(r"(\d+) passed", browser)
+    wanted = (ROOT / "tests/e2e/test_order_exceptions.py").read_text().count("\ndef test_")
+    browser_ok = passed and int(passed[1]) == wanted and "failed" not in browser and "skipped" not in browser
+    if not browser_ok:
+        print(browser[-4000:])
+    for check in ("A05", "A06", "A11"):
+        record(check, "browser on the live systems", browser_ok, f"{passed[1] if passed else 0} of {wanted} passed")
     required = {f"A{n:02}" for n in range(1, 12)} | {"Workload"}
     missing, failed = sorted(required - results.keys()), checks.failed()
     report = LOCAL / "verification.json"
@@ -759,6 +776,7 @@ def source_hash():
 
 def package(args):
     """Build the source archive, then prove it works from a new directory with new ports and volumes (A12)."""
+    require_resources()
     git = ["git", "-C", str(ROOT)]
     if subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout:
         raise Failure("Commit the work first: the archive is built from a clean revision")
@@ -806,10 +824,11 @@ def package(args):
 
 
 def remove(args):
-    """Delete this directory's own stacks, including their data."""
-    for mode in PREFERRED_PORTS:
+    """Delete this directory's own stacks, including their data. With --mode only that one."""
+    modes = [args.only_mode] if args.only_mode else list(PREFERRED_PORTS)
+    for mode in modes:
         Stack(mode).destroy()
-    print("Removed this copy's containers, volumes and generated secrets. Other projects are untouched.")
+    print(f"Removed containers, volumes and generated secrets: {', '.join(modes)}. Other projects are untouched.")
 
 
 def stop(args):
@@ -819,7 +838,7 @@ def stop(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=sorted(PREFERRED_PORTS), default=os.environ.get("ORDERRELAY_MODE", "demo"))
+    parser.add_argument("--mode", choices=sorted(PREFERRED_PORTS), help="demo unless stated; remove takes both")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, function in {
         "doctor": doctor, "demo": demo, "credentials": credentials, "stop": stop,
@@ -840,7 +859,7 @@ def main():
     live_load = commands.add_parser("load", help="measure many orders in the real store of the running test stack")
     live_load.set_defaults(function=load)
     for command in (synthetic, live_load):
-        command.add_argument("--orders", type=int, default=100)
+        command.add_argument("--orders", type=order_count, default=100, help=f"at most {MAX_ORDERS}")
     update = commands.add_parser("upgrade", help="update a filled database of an older release to this version")
     update.add_argument("--from", dest="previous", required=True, metavar="ZIP", help="archive of the older release")
     update.set_defaults(function=upgrade)
@@ -850,6 +869,7 @@ def main():
     release.add_argument("--output", default=str(LOCAL / "release"))
     release.set_defaults(function=package)
     args = parser.parse_args()
+    args.only_mode, args.mode = args.mode, args.mode or os.environ.get("ORDERRELAY_MODE", "demo")
     try:
         args.function(args)
     except Failure as failure:

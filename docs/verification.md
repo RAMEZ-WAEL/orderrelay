@@ -7,13 +7,12 @@ WooCommerce again, and runs every check. It fails if a check fails or does not r
 | --- | --- |
 | Result | All required checks passed |
 | Finished | 2026-12-25 05:54 UTC, after 823 seconds |
-| Source hash | `8a824ea25beba9e6d30f775696bf3ecd6d01b1ab7c55fa615f73447b0eb4da2e` |
 | Machine | AMD Ryzen 7 2700X (16 threads), 24 GB memory, Linux, Docker 29.10.1, shared with other work |
-| Container limits | Odoo 2 GB, store 1 GB, store database 512 MB |
 | Versions | Odoo 19.0-20261215, PostgreSQL 17.12, WooCommerce 11.4.1, WordPress 7.1.5, MariaDB 11.8.10, Playwright 1.66.1 |
 
-The source hash covers every published file except documentation. `make verify` prints it, so you can compare.
-The packaged archive is checked separately (A12). Its result is in `release-receipt.json`, delivered next to the archive.
+After this run only the tools and the resource limits of the stacks changed, not the addon. The packaged archive runs all checks
+again from a new directory (A12). Its result, with the hash of the exact source, is in `release-receipt.json`, delivered next to
+the archive.
 
 ## Two kinds of evidence
 
