@@ -116,6 +116,91 @@ class TestSequences(RelayCase):
         self.drain("relay.outbound")
         self.assertEqual((order.state, self.codes(order), self.shop.calls["PUT"]), ("completed", set(), 1))
 
+    # -- The store order goes to somebody else ---------------------------------------------------
+    def other_buyer(self, external_id="8"):
+        partner = self.env["res.partner"].create({"name": "Other buyer", "company_id": self.company.id})
+        self.env["relay.customer.map"].create({
+            "store_id": self.store.id, "external_customer_id": external_id, "partner_id": partner.id})
+        return partner
+
+    def test_order_moved_to_another_customer_is_not_delivered_to_the_first(self):
+        order, other = self.import_order(), self.other_buyer()
+        for customer in (8, 99):  # one with a contact in Odoo, one without
+            self.news(customer_id=customer)
+            self.assertEqual(self.codes(order), {"source_changed"})
+            self.assertIn(f"customer {customer}", order.issue_detail)
+        self.news(customer_id=8)
+        sale = order.sale_order_id
+        sale._action_cancel()
+        sale.action_draft()
+        sale.partner_id = other
+        sale.order_line.write({"price_unit": 12.5, "tax_ids": [(5, 0, 0)]})
+        sale.action_confirm()
+        self.check(order)
+        self.assertEqual((order.state, self.codes(order)), ("open", set()))
+        self.deliver(order)
+        self.drain("relay.outbound")
+        self.assertEqual((order.state, self.shop.orders[100]["status"]), ("completed", "completed"))
+
+    def test_store_update_waits_while_the_customer_is_in_doubt(self):
+        order = self.import_order()
+        self.other_buyer()
+        self.deliver(order)
+        self.shop.change(100, customer_id=8)  # its notification was lost
+        self.drain("relay.outbound")
+        self.assertEqual((self.codes(order), self.shop.calls["PUT"]), ({"outbound_failed"}, 0))
+        self.check(order)
+        self.assertEqual(self.codes(order), {"outbound_failed", "source_changed"})
+
+    def test_guest_who_opens_an_account_later_is_no_problem(self):
+        """WooCommerce then moves the guest's earlier orders to the new account."""
+        self.other_buyer("0")
+        order = self.import_order(customer=0)
+        self.news(customer_id=99)
+        self.assertEqual((order.state, self.codes(order)), ("open", set()))
+        self.deliver(order)
+        self.drain("relay.outbound")
+        self.assertEqual(order.state, "completed")
+
+    def test_other_contact_of_the_same_company_is_no_problem(self):
+        order = self.import_order()
+        order.sale_order_id.partner_id = self.env["res.partner"].create({
+            "name": "Buying department", "parent_id": self.partner.id, "company_id": self.company.id})
+        order.sale_order_id.order_line.product_uom_qty = 3
+        order.sale_order_id.order_line.price_unit = 12.5
+        self.shop.set_quantity(100, 0, 3)
+        self.news()
+        self.assertEqual((order.state, self.codes(order)), ("open", set()))
+
+    def test_sale_of_another_customer_is_not_linked(self):
+        order, sale = self.order_with_lost_link()
+        sale.partner_id = self.other_buyer()
+        sale.order_line.price_unit = 12.5
+        result = self.as_user(order, self.supervisor).action_link_sale()
+        self.assertEqual((result["status"], order.sale_order_id.id, self.codes(order)), ("review", False, {"existing_sale"}))
+        self.assertIn("customer", result["message"])
+
+    # -- Warehouses that do not reserve by themselves ---------------------------------------------
+    def test_order_is_reserved_whatever_the_warehouse_does_on_its_own(self):
+        self.warehouse.out_type_id.write({"reservation_method": "by_date", "reservation_days_before": 0})
+        self.notebook.sale_delay = 30
+        first = self.import_order(lines=[(501, 0, 4, "12.50")])
+        self.warehouse.out_type_id.reservation_method = "manual"
+        second = self.import_order(101, lines=[(501, 0, 5, "12.50")])
+        self.assertEqual([(o.state, o.sale_order_id.picking_ids.state) for o in (first, second)], [("open", "assigned")] * 2)
+        self.assertEqual(self.stock(), (10, 9, 1))
+        third = self.import_order(102)
+        self.assertEqual((third.state, self.codes(third)), ("new", {"insufficient_stock"}))
+
+    def test_corrected_transfer_stops_the_store_update_with_the_true_reason(self):
+        order = self.import_order()
+        picking = self.deliver(order)
+        picking.sudo().move_ids.move_line_ids.quantity = 1
+        self.env.invalidate_all()
+        self.drain("relay.outbound")
+        self.assertEqual((self.codes(order), self.shop.calls["PUT"]), ({"outbound_failed"}, 0))
+        self.assertIn("1 of 2 units", order.issue_detail)
+
     # -- A sale without a link ------------------------------------------------------------------
     def order_with_lost_link(self):
         sale = self.env["sale.order"].create({

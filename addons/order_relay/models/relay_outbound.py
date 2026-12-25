@@ -75,8 +75,12 @@ class RelayOutbound(models.Model):
                 ours = source.relay_ref == self._reference
                 return self._confirm(source, "Confirmed an earlier update whose answer was lost" if ours
                                      else "The store order was already completed")
-            if source.fingerprint != order.fingerprint or delivered != order._source_by_product():
+            if source.fingerprint != order.fingerprint:
                 return self._stop("The store order changed after delivery, so it was left untouched")
+            if delivered != order._source_by_product():
+                count, wanted = sum(delivered.values()), sum(order.line_ids.mapped("quantity"))
+                return self._stop(
+                    f"{sale.name} now shows {count:g} of {wanted:g} units as delivered, so the store was left untouched")
             if source.status != "processing":
                 return self._stop(f"The store order is {source.status}, so it was not completed")
             try:

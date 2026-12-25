@@ -358,6 +358,10 @@ class RelayOrder(models.Model):
             order._observe(source)
             if order._unsupported_amounts(source) or not order._sale_matches(sale):
                 return "review", f"{sale.name} differs from the store order in products, quantities or total"
+            if not order._customer_matches(source, sale):
+                return "review", (
+                    f"{sale.name} is not for the contact of store customer {source.customer_id}. "
+                    "Correct the sale or the customer mapping first")
             order._report(ALL_ISSUES)
             order.write({"sale_order_id": sale.id, "state": "open", "fingerprint": source.fingerprint, "closed_by_id": False})
             order._log(f"Linked existing sale {sale.name}", "person")

@@ -364,6 +364,9 @@ class RelayOrder(models.Model):
             with self.env.cr.savepoint():
                 sale = self.env["sale.order"].create(self._prepare_sale(source, assessment))
                 sale.action_confirm()
+                if self.store_id.shortfall_policy == "hold":
+                    # Some warehouses reserve later or only by hand. An order that needs its stock now cannot wait.
+                    sale.order_line.move_ids._action_assign()
                 if problems := self._verify_import(sale, source):
                     raise _NeedsReview(problems)
         except _NeedsReview as review:
@@ -414,7 +417,7 @@ class RelayOrder(models.Model):
         if dict(planned) != ordered:
             return [("odoo_refused", "The warehouse transfer does not cover every line")]
         if self.store_id.shortfall_policy == "hold" and any(move.state != "assigned" for move in moves):
-            return [("insufficient_stock", "Stock was taken by another order while this one was being imported")]
+            return [("insufficient_stock", "Odoo could not reserve the stock; another order may have taken it in the meantime")]
         return []
 
     # -- Orders with a sale ---------------------------------------------------------------------
@@ -440,6 +443,16 @@ class RelayOrder(models.Model):
             and self.source_currency == sale.currency_id.name
             and not sale.currency_id.compare_amounts(sale.amount_total, self.source_total)
         )
+
+    def _customer_matches(self, source, sale):
+        """Is this sale for the contact of the store customer, or for another contact of the same company?
+
+        A sale for the shared contact of all guests fits too: WooCommerce moves a guest's orders to the account that
+        the guest opens later.
+        """
+        contacts = self.env["relay.customer.map"].search([
+            ("store_id", "=", self.store_id.id), ("external_customer_id", "in", (source.customer_id, "0"))]).partner_id
+        return sale.partner_id.commercial_partner_id in contacts.commercial_partner_id
 
     def _compare_with_sale(self, source):
         """The sale exists, so nothing here creates, edits or cancels it. Differences go to a person."""
@@ -489,7 +502,11 @@ class RelayOrder(models.Model):
             return problems  # there is nothing to compare; the status says it all
         if not self._sale_matches(sale):
             problems.append(("source_changed", f"The store order and {sale.name} do not match"))
-        elif changed and not problems:
+        if changed and not self._customer_matches(source, sale):
+            problems.append((
+                "source_changed",
+                f"The store order now belongs to store customer {source.customer_id}, but {sale.name} is for another contact"))
+        if changed and not problems:
             self.fingerprint = source.fingerprint
             self._log(f"{sale.name} matches the changed store order")
         return problems
