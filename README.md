@@ -10,6 +10,21 @@ notification is repeated, late or lost, the result does not change: one order, o
 
 This is a portfolio project that runs on your machine with synthetic data. It has not been used in production.
 
+## The problem
+
+A shop sells with WooCommerce and ships from a warehouse in Odoo. WooCommerce announces orders with webhooks, and webhooks
+arrive twice, late, or not at all. Then the warehouse ships twice, an old state overwrites a new one, or a customer has paid
+and nobody knows.
+
+| What goes wrong | What OrderRelay does |
+| --- | --- |
+| A notification is repeated or arrives late | Reads the current order from the store. One order stays one sale |
+| A notification is lost | Compares both systems regularly and puts the missing order in review |
+| The store answers with an error, or its answer is lost | Tries again with growing pauses, and reads before it writes again |
+| The server dies in the middle of the work | Another worker takes over when the lease ends |
+| A product is unknown, stock is short, or an order was refunded | Imports nothing, and shows a person the reason and the next step |
+| An order has several problems | Keeps each one open until it is solved itself |
+
 ## Quick start
 
 You need Linux, Docker with Compose v2, Python 3.10+, Git, about 3 GB of free memory and 8 GB of disk.
@@ -28,6 +43,7 @@ The first start downloads several images. Without Make, use `python3 tools/order
 | `make recover` | Creates an order whose notification is lost and prints the clicks to recover it |
 | `make test` | Installs the addon in an empty database and runs its tests |
 | `make verify` | Runs every required check in fresh stacks, including the real store and a browser |
+| `make workload` | Measures many orders against an in-memory store |
 | `make lint` | Static checks for Python, PHP, JavaScript, XML and the CI workflow |
 | `make stop` | Stops the demo and keeps its data |
 | `make remove` | Deletes this copy's containers, volumes and generated secrets |
@@ -88,16 +104,31 @@ out-of-order messages cannot move anything backwards.
 | Two workers cannot both create a sale | [`relay_order.py`](addons/order_relay/models/relay_order.py) `_lock_or_create`, `_import` | [`test_concurrency.py`](addons/order_relay/tests/test_concurrency.py), with two real committed transactions |
 | Repeats change nothing | [`relay_event.py`](addons/order_relay/models/relay_event.py) `_receive`, `_perform` | [`test_import.py`](addons/order_relay/tests/test_import.py), [`replay.py`](tools/live/replay.py) |
 | Unclear orders wait, whole, for a person | `relay_order.py` `_assess`, `_verify_import` | `test_import.py`, [`test_mapping_recovery.py`](addons/order_relay/tests/test_mapping_recovery.py) |
-| Lost notifications are found | [`relay_scan.py`](addons/order_relay/models/relay_scan.py) `_perform`, `_checkpoint` | [`test_reconcile.py`](addons/order_relay/tests/test_reconcile.py), [`checks.py`](tools/live/checks.py) `paging`, `outage_recover` |
+| A solved problem never takes another one with it | [`relay_issue.py`](addons/order_relay/models/relay_issue.py), `relay_order.py` `_report` | [`test_review.py`](addons/order_relay/tests/test_review.py), [`fulfillment.py`](tools/live/fulfillment.py) `independent` |
+| Lost notifications are found | [`relay_scan.py`](addons/order_relay/models/relay_scan.py) `_perform`, `_checkpoint` | [`test_reconcile.py`](addons/order_relay/tests/test_reconcile.py), [`checks.py`](tools/live/checks.py) `paging`, `outage-recover` |
 | A timeout never causes a blind repeat | [`relay_outbound.py`](addons/order_relay/models/relay_outbound.py) `_perform` | [`test_outbound.py`](addons/order_relay/tests/test_outbound.py), and [`failures.py`](tools/live/failures.py) `lost-answer` against the real store |
 | A killed worker's update is taken over, and lands once | [`relay_job_mixin.py`](addons/order_relay/models/relay_job_mixin.py) `_claim`, `_run` | `failures.py` `death-start` and `death-finish`, with a real SIGKILL |
-| Only full delivery completes the store order | `relay_order.py` `_evaluate_delivery` | [`fulfillment.py`](tools/live/fulfillment.py), `test_import.py` |
+| Only full delivery completes the store order | `relay_order.py` `_evaluate_delivery` | `fulfillment.py` `partial`, `test_import.py` |
 | Only signed messages are accepted | [`webhook.py`](addons/order_relay/controllers/webhook.py), [`signature.py`](addons/order_relay/services/signature.py) | [`test_webhook.py`](addons/order_relay/tests/test_webhook.py), `checks.py` `boundaries` |
 | Companies and roles are separated | [`rules.xml`](addons/order_relay/security/rules.xml), [`relay_store.py`](addons/order_relay/models/relay_store.py) `authorize` | [`test_access.py`](addons/order_relay/tests/test_access.py) |
 | The screen works for each role | [`exceptions/`](addons/order_relay/static/src/exceptions) | [`test_order_exceptions.py`](tests/e2e/test_order_exceptions.py) |
 
-Results, versions and what was not tested: [verification](docs/verification.md). Data model, access matrix and the two
-main design decisions: [design](docs/design.md).
+## Documentation
+
+| | |
+| --- | --- |
+| [Case study](docs/case-study.md) | The problem, the approach, and the bug that changed the design |
+| [Demo script](docs/demo.md) | Three minutes, with exact clicks |
+| [User guide](docs/user-guide.md) | Roles, the review screen, and what to do for each reason |
+| [Installation and configuration](docs/installation.md) | Demo, existing Odoo, settings, update |
+| [Architecture](docs/architecture.md) | Parts, data model, sequences, states, access |
+| [Decisions](docs/decisions.md) | What was chosen, what was rejected, and the price |
+| [Interfaces](docs/api.md) | Webhook, WooCommerce requests, methods and roles |
+| [Testing](docs/testing.md) | Commands, levels, breaking the store yourself |
+| [Verification](docs/verification.md) | Results of the last run, defects found, what was not verified |
+| [Performance](docs/performance.md) | Measured speed and limits |
+| [Troubleshooting](docs/troubleshooting.md) | Symptoms and what to do |
+| [Changelog](CHANGELOG.md) | Versions |
 
 ## The same order in three places
 
@@ -119,20 +150,10 @@ main design decisions: [design](docs/design.md).
   its own TLS, monitoring and backups.
 - The GitHub Actions workflow has been checked with `actionlint` and its commands run locally. It has not run on GitHub.
 
-## Troubleshooting
-
-| Symptom | What to do |
-| --- | --- |
-| A port is busy | The next free port is chosen on first start. `make credentials` shows the address in use |
-| An order does not arrive | Click **Check store now** in Order Exceptions. It works without any notification |
-| Notifications stopped after Odoo was down | WooCommerce disables a webhook after more than five failed deliveries in a row. `make demo` turns it back on; **Check store now** picks up what was missed |
-| An order waits because stock is short | Receive or count stock in Odoo, then preview the order again |
-| Something else | `docker compose ls` shows this copy's project name, then `docker compose -p <name> logs odoo` |
-
 ## Stack and licences
 
 Odoo 19.0 Community (LGPL-3), PostgreSQL 17, WordPress 7.1 (GPL-2.0-or-later), WooCommerce 11.4 (GPL-3.0-or-later),
-MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). They are downloaded from their publishers in pinned versions,
+MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). Tests use Playwright (Apache-2.0) and pytest (MIT). They are downloaded from their publishers in pinned versions,
 used unmodified, and are not part of this repository.
 
 OrderRelay: all rights reserved. It is not affiliated with Odoo S.A. or Automattic. The implementation

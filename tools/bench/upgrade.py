@@ -80,6 +80,7 @@ with patch.object(woo_client.requests, "Session", side_effect=lambda: shop):
         ship(order_of(2))
         shop.change(4, status="processing")
         notify(store, 4)
-        result = {"picture": after, "issues": issues, "then": {
-            number: [order_of(number).state, order_of(number).issue_code or ""] for number in (1, 2, 3, 4, 5)}}
+        then = {number: [order_of(number).state, order_of(number).issue_code or ""] for number in (1, 2, 3, 4, 5)}
+        result = {"picture": after, "issues": issues, "then": then, "carried_on": then == {
+            1: ["completed", ""], 2: ["completed", ""], 3: ["open", ""], 4: ["open", ""], 5: ["closed", ""]}}
 print("RESULT " + json.dumps(result))

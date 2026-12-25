@@ -12,9 +12,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -348,39 +350,72 @@ def discover_tests():
     return found
 
 
+class AddonStack(Stack):
+    """PostgreSQL and Odoo without a store, for work on disposable databases copied from a fresh installation."""
+
+    def __init__(self):
+        super().__init__("unit", "deploy/compose.unit.yml")
+        self.logs = self.local / "logs"
+
+    def odoo(self, database, name, *options, addons=None):
+        log = (self.logs / f"{name}.log").open("w")
+        mount = ["-v", f"{addons}:/mnt/extra-addons:ro"] if addons else []
+        return self.start_process("run", "--rm", "-T", *mount, "odoo", "odoo", "-d", database, "--stop-after-init",
+                                  "--without-demo", "--http-interface=127.0.0.1", *options, output=log)
+
+    def install(self, database, name, *options, **mount):
+        if self.odoo(database, name, *options, "--log-level=warn", **mount).wait():
+            raise Failure(f"Odoo failed:\n{(self.logs / f'{name}.log').read_text()[-3000:]}")
+
+    def new_database(self, name, template=None):
+        for statement in (f"DROP DATABASE IF EXISTS {name} WITH (FORCE)",
+                          f"CREATE DATABASE {name} TEMPLATE {template}" if template else ""):
+            if statement:
+                self.compose("exec", "-T", "db", "psql", "-U", "odoo", "-d", "postgres", "-qc", statement, capture=True)
+
+    def program(self, database, script, addons=None, **params):
+        """Run a script of tools/bench in `odoo shell` and return the result it prints."""
+        source = f"PARAMS = {params!r}\n" + (ROOT / "tools/bench" / script).read_text()
+        mount = ["-v", f"{addons}:/mnt/extra-addons:ro"] if addons else []
+        result = self.compose(
+            "run", "--rm", "-T", *mount, "odoo", "odoo", "shell", "-d", database, "--no-http", "--log-level=critical",
+            "--shell-interface=python", stdin=f"exec(compile({source!r}, {script!r}, 'exec'), globals())\n",
+            capture=True, check=False)
+        if "RESULT " not in result.stdout:
+            raise Failure(f"{script} failed:\n{(result.stdout + result.stderr)[-3000:]}")
+        return json.loads(result.stdout.split("RESULT ", 1)[1].splitlines()[0])
+
+    @contextmanager
+    def ready(self, keep=False):
+        """A running database server with one fresh installation called relay_base."""
+        self.logs.mkdir(parents=True, exist_ok=True)
+        self.env_file.write_text(f"COMPOSE_PROJECT_NAME={self.project}\n")
+        try:
+            if not (keep and "db" in self.running()):
+                self.compose("down", "--volumes", capture=True)
+                self.compose("up", "-d", "--wait", "db", capture=True)
+                say("Installing the addon in an empty database, without demo data")
+                self.install("relay_base", "install", "-i", "order_relay")
+            yield self
+        finally:
+            if not keep:
+                self.compose("--profile", "tools", "down", "--volumes", capture=True, check=False)
+
+
 def unit_tests(args):
     """Fresh install, then the addon's tests in parallel databases. Fails on any gap in what was run."""
     discovered = discover_tests()
     if not discovered or set(discovered) != {name for shard in SHARDS for name in shard}:
         raise Failure(f"SHARDS does not match the test classes found: {sorted(discovered)}")
-    stack = Stack("unit", "deploy/compose.unit.yml")
-    logs = stack.local / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    stack.env_file.write_text(f"COMPOSE_PROJECT_NAME={stack.project}\n")
-
-    def odoo(database, name, *options):
-        log = (logs / f"{name}.log").open("w")
-        return stack.start_process("run", "--rm", "-T", "odoo", "odoo", "-d", database, "--stop-after-init",
-                                   "--without-demo", "--http-interface=127.0.0.1", *options, output=log)
-
-    def sql(statement):
-        stack.compose("exec", "-T", "db", "psql", "-U", "odoo", "-d", "postgres", "-qc", statement, capture=True)
-
-    reuse = args.reuse and "db" in stack.running()
-    try:
-        if not reuse:
-            stack.compose("down", "--volumes", capture=True)
-            stack.compose("up", "-d", "--wait", "db", capture=True)
-            say("Installing the addon in an empty database, without demo data")
-            if odoo("relay_base", "install", "-i", "order_relay", "--log-level=warn").wait():
-                raise Failure(f"Installation failed:\n{(logs / 'install.log').read_text()[-3000:]}")
+    with AddonStack().ready(keep=args.reuse) as stack:
+        logs = stack.logs
         say(f"Running {sum(discovered.values())} tests in {len(SHARDS)} parallel databases")
         runs = []
         for number, shard in enumerate(SHARDS, 1):
-            sql(f"DROP DATABASE IF EXISTS relay_shard_{number} WITH (FORCE)")
-            sql(f"CREATE DATABASE relay_shard_{number} TEMPLATE relay_base")
+            stack.new_database(f"relay_shard_{number}", template="relay_base")
             tags = ",".join(f"/order_relay:{name}" for name in shard)
-            runs.append((number, shard, odoo(f"relay_shard_{number}", f"shard-{number}", "-u", "order_relay", "--test-tags", tags)))
+            runs.append((number, shard, stack.odoo(
+                f"relay_shard_{number}", f"shard-{number}", "-u", "order_relay", "--test-tags", tags)))
         total, failed = 0, []
         for number, shard, process in runs:
             code = process.wait()
@@ -401,9 +436,46 @@ def unit_tests(args):
         if failed:
             raise Failure(f"Failing groups: {failed}. Full logs: {logs}")
         return total
-    finally:
-        if not args.reuse:
-            stack.compose("--profile", "tools", "down", "--volumes", capture=True, check=False)
+
+
+def save_result(name, result):
+    target = LOCAL / "measurements" / f"{name}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(result, indent=2) + "\n")
+    print("\n".join(f"  {key}: {value}" for key, value in result.items()))
+    say(f"Saved in {target}")
+
+
+def workload(args):
+    """Many orders against the in-memory store: measures Odoo, PostgreSQL and the addon, not WooCommerce."""
+    with AddonStack().ready(keep=args.reuse) as stack:
+        say(f"{args.orders} orders, {args.orders * 5} notifications, store answers in {args.answer_ms} ms")
+        stack.new_database("relay_workload", template="relay_base")
+        result = stack.program("relay_workload", "workload.py", orders=args.orders, answer_ms=args.answer_ms)
+        save_result(f"workload_{args.orders}", result)
+        if not result["passed"]:
+            raise Failure("The records are not consistent; see checks")
+
+
+def upgrade(args):
+    """Install an older release, fill it, update it to this version, and compare what people see."""
+    with AddonStack().ready(keep=args.reuse) as stack, tempfile.TemporaryDirectory(dir=stack.local) as folder:
+        zipfile.ZipFile(args.previous).extractall(folder)
+        manifest = next(Path(folder).rglob("order_relay/__manifest__.py"))
+        old, new = (ast.literal_eval(path.read_text())["version"]
+                    for path in (manifest, ROOT / "addons/order_relay/__manifest__.py"))
+        say(f"Installing {old} and creating orders in every state")
+        stack.new_database("relay_upgrade")
+        stack.install("relay_upgrade", "previous", "-i", "order_relay", addons=manifest.parent.parent)
+        before = stack.program("relay_upgrade", "upgrade.py", addons=manifest.parent.parent, phase="seed")
+        say(f"Updating to {new}")
+        stack.install("relay_upgrade", "upgrade", "-u", "order_relay")
+        after = stack.program("relay_upgrade", "upgrade.py", phase="check")
+        changed = [key for key, value in before["picture"].items() if after["picture"].get(key) != value]
+        save_result("upgrade", {"from": old, "to": new, "orders": len(before["picture"]), "changed": changed,
+                                "issues": after["issues"], "then": after["then"]})
+        if changed or not after["carried_on"]:
+            raise Failure(f"Changed by the update: {changed or 'nothing'}; work on old orders ended as {after['then']}")
 
 
 def lint(args):
@@ -539,6 +611,37 @@ def failures(args):
     if checks.failed():
         raise Failure(f"failed: {checks.failed()}")
     say("All failure scenarios passed")
+
+
+def load(args):
+    """Many orders in the real store of the running test stack, with the use of memory and processor."""
+    stack = Stack("test")
+    stack.require_running()
+    peaks, stop = {}, threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            output = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{json .}}",
+                                     *(f"{stack.project}-{name}-1" for name in SERVICES)],
+                                    capture_output=True, text=True, check=False).stdout
+            for item in map(json.loads, output.splitlines()):
+                memory, unit = re.match(r"([\d.]+)([KMG])iB", item["MemUsage"]).groups()
+                now = (float(item["CPUPerc"].rstrip("%")), float(memory) * {"K": 1 / 1024, "M": 1, "G": 1024}[unit])
+                name = item["Name"].removeprefix(f"{stack.project}-").removesuffix("-1")
+                peaks[name] = [round(max(pair)) for pair in zip(now, peaks.get(name, (0, 0)), strict=True)]
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        say(f"{args.orders} orders in the real store")
+        code = stack.live("load.py", str(args.orders))
+    finally:
+        stop.set()
+        watcher.join()
+    if code:
+        raise Failure(f"load.py reported a divergence (exit {code})")
+    result = json.loads((stack.local / f"evidence/load_{args.orders}.json").read_text())
+    save_result(f"load_{args.orders}", {**result, "peak_cpu_percent_and_memory_mb": peaks})
 
 
 def verify(args):
@@ -718,6 +821,18 @@ def main():
     full = commands.add_parser("verify", help="run every required check in fresh stacks")
     full.add_argument("--keep", action="store_true", help="leave the test stack running afterwards")
     full.set_defaults(function=verify)
+    synthetic = commands.add_parser("workload", help="measure many orders against an in-memory store")
+    synthetic.add_argument("--answer-ms", type=int, default=20, help="answer time of the in-memory store")
+    synthetic.set_defaults(function=workload)
+    live_load = commands.add_parser("load", help="measure many orders in the real store of the running test stack")
+    live_load.set_defaults(function=load)
+    for command in (synthetic, live_load):
+        command.add_argument("--orders", type=int, default=100)
+    update = commands.add_parser("upgrade", help="update a filled database of an older release to this version")
+    update.add_argument("--from", dest="previous", required=True, metavar="ZIP", help="archive of the older release")
+    update.set_defaults(function=upgrade)
+    for command in (synthetic, update):
+        command.add_argument("--reuse", action="store_true", help="keep the installed database between runs")
     release = commands.add_parser("package", help="build the source archive and test it from a new directory")
     release.add_argument("--output", default=str(LOCAL / "release"))
     release.set_defaults(function=package)

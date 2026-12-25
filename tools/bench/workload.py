@@ -21,7 +21,7 @@ from odoo.addons.order_relay.tests.fake_store import FakeStore
 ORDERS, NOTIFICATIONS_PER_ORDER = PARAMS["orders"], 5  # noqa: F821 - PARAMS is put in front of this program
 ANSWER_SECONDS, FAILING = PARAMS["answer_ms"] / 1000, 0.02  # noqa: F821
 OPENING_STOCK = 10  # put there by the test fixture, on top of what the orders need
-rng = random.Random(ORDERS)
+rng = random.Random(ORDERS)  # noqa: S311 - a repeatable workload, not a secret
 
 
 class SlowStore(FakeStore):
@@ -118,7 +118,7 @@ checks = {
         order["status"] == "completed" for order in shop.orders.values()),
 }
 usage = resource.getrusage(resource.RUSAGE_SELF)
-print("RESULT " + json.dumps({
+result = {
     "orders": ORDERS, "notifications": len(stream), "exact_repeats": len(stream) - len(set(stream)),
     "answer_ms": round(ANSWER_SECONDS * 1000), "injected_failures": dict(shop.injected),
     "intake_seconds": round(intake_seconds, 1), "intake_per_second": round(len(stream) / intake_seconds, 1),
@@ -133,4 +133,5 @@ print("RESULT " + json.dumps({
     "peak_memory_mb": round(usage.ru_maxrss / 1024), "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 1),
     "database_mb": round(one("SELECT pg_database_size(current_database())") / 2**20),
     "checks": checks, "passed": all(checks.values()),
-}))
+}
+print("RESULT " + json.dumps(result))
