@@ -16,7 +16,9 @@ def binding(api, order):
 def open_order(page, order):
     """Find the order through the queue's own search and open it."""
     page.goto(SCREEN)
-    with page.expect_response("**/get_workspace*"):  # otherwise the click could come before the search
+    # The screen's first answer may still be on its way. The one that counts was asked for with this number.
+    with page.expect_response(lambda answer: "get_workspace" in answer.url and answer.request.post_data_json[
+            "params"]["kwargs"]["search"] == order["number"]):
         page.get_by_role("searchbox", name="Search the queue").fill(order["number"])
     page.locator(f"[data-order='#{order['number']}']").click()
     detail = page.get_by_role("region", name="Selected order")
