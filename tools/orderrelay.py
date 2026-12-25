@@ -2,6 +2,7 @@
 """OrderRelay command line: isolated stacks, demo scenarios and verification. Standard library only."""
 import argparse
 import ast
+import functools
 import hashlib
 import json
 import os
@@ -39,6 +40,8 @@ SHARDS = (
 )
 PREFERRED_PORTS = {"demo": (28069, 28080), "test": (28169, 28180)}
 MIN_FREE_MEMORY_MB, MIN_FREE_DISK_GB = 3000, 8
+CPU_SIZES = {"LARGE": 4, "MEDIUM": 2, "SMALL": 1}  # wanted; smaller machines get less, see cpu_limits()
+STEP_LIMIT, TEST_LIMIT = 3600, 1200  # seconds one command, one group of tests or one scenario may take
 MAX_ORDERS = 1000  # of one measurement; it shares the machine with other work
 SERVICES = ("odoo", "store", "store-scheduler", "gateway")
 
@@ -62,6 +65,42 @@ def port_is_free(port):
         except OSError:
             return False
     return True
+
+
+@functools.lru_cache(maxsize=1)
+def cpu_limits():
+    """Processor limits for the Compose files. Docker refuses a limit above the number of processors it has."""
+    counted = subprocess.run(["docker", "info", "--format", "{{.NCPU}}"], capture_output=True, text=True, check=False,
+                             timeout=60).stdout.strip()
+    available = float(counted) if counted.isdigit() and int(counted) else float(os.cpu_count() or 1)
+    try:
+        ceiling = float(os.environ.get("ORDERRELAY_CPUS") or available)
+    except ValueError:
+        ceiling = 0
+    if not 0.1 <= ceiling < float("inf"):
+        raise Failure("ORDERRELAY_CPUS is the most processors one service may use, for example 1.5")
+    ceiling = min(ceiling, available)
+    limits = {f"ORDERRELAY_CPUS_{size}": f"{min(wanted, ceiling):g}" for size, wanted in CPU_SIZES.items()}
+    return {**limits, "ORDERRELAY_BROWSERS": str(min(3, parallel_groups(ceiling)))}
+
+
+def parallel_groups(processors):
+    """Test groups to run side by side: one per processor, and never more than there are."""
+    return max(1, min(len(SHARDS), int(processors)))
+
+
+def finish(process, what, limit=STEP_LIMIT, text=None):
+    """Wait for a process and return its output. One that takes too long is stopped and reported, not waited for."""
+    try:
+        return process.communicate(text, timeout=limit)
+    except subprocess.TimeoutExpired:
+        process.terminate()  # docker compose passes this on to the container
+        try:
+            process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+        raise Failure(f"{what} did not finish within {limit} seconds and was stopped") from None
 
 
 class Stack:
@@ -123,15 +162,18 @@ class Stack:
         self.env_file.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
 
     # -- docker --------------------------------------------------------------------------------
-    def compose(self, *args, capture=False, check=True, stdin=None):
+    def compose(self, *args, capture=False, check=True, stdin=None, limit=STEP_LIMIT):
         # A minimal environment: COMPOSE_* or DATABASE_URL inherited from another project is ignored.
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "TERM") if k in os.environ}
+        env |= cpu_limits()
         command = ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
                    "-f", str(self.compose_file), *args]
-        result = subprocess.run(command, env=env, text=True, input=stdin,
-                                stdin=None if stdin is not None else subprocess.DEVNULL,
-                                stdout=subprocess.PIPE if capture else None,
-                                stderr=subprocess.PIPE if capture else None)
+        process = subprocess.Popen(command, env=env, text=True,
+                                   stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE if capture else None,
+                                   stderr=subprocess.PIPE if capture else None)
+        output, errors = finish(process, f"docker compose {' '.join(args[:4])}", limit, stdin)
+        result = subprocess.CompletedProcess(command, process.returncode, output, errors)
         if check and result.returncode:
             detail = f"\n{(result.stderr or result.stdout)[-3000:]}" if capture else ""
             raise Failure(f"docker compose {' '.join(args[:4])} failed ({result.returncode}){detail}")
@@ -187,7 +229,8 @@ class Stack:
             "-u" if installed else "-i", "order_relay", "--without-demo", "--stop-after-init", "--log-level=warn")
         say("Preparing WordPress and WooCommerce")
         seed = self.bootstrap_store()
-        if odoo.wait():
+        finish(odoo, "Installing the Odoo module")
+        if odoo.returncode:
             raise Failure("The Odoo module could not be installed; see the output above.")
         say("Seeding the Odoo company, warehouse, catalogue and users")
         summary = self.odoo_shell("deploy/odoo/bootstrap.py", seed=seed, **{
@@ -204,6 +247,7 @@ class Stack:
 
     def start_process(self, *args, output=None):
         env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
+        env |= cpu_limits()
         return subprocess.Popen(
             ["docker", "compose", "--project-name", self.project, "--env-file", str(self.env_file),
              "-f", str(self.compose_file), *args], env=env, stdin=subprocess.DEVNULL, stdout=output,
@@ -222,8 +266,8 @@ class Stack:
                               "/scripts/bootstrap.sh", capture=True).stdout
         return json.loads(output.strip().splitlines()[-1])
 
-    def live(self, script, *args):
-        return self.compose("run", "--rm", "--no-deps", "-T", "runner", script, *args, check=False).returncode
+    def live(self, script, *args, limit=TEST_LIMIT):
+        return self.compose("run", "--rm", "--no-deps", "-T", "runner", script, *args, check=False, limit=limit).returncode
 
     def stop(self):
         if self.env_file.exists():
@@ -297,6 +341,8 @@ def doctor(args):
           "not measurable on this platform" if available is None else f"{available} MB (needs {MIN_FREE_MEMORY_MB})", required=False)
     disk = shutil.disk_usage(ROOT).free // 2**30
     check("Free disk", disk >= MIN_FREE_DISK_GB, f"{disk} GB (needs {MIN_FREE_DISK_GB} on first run)")
+    if engine:
+        print(f"  info  Processors for one service: at most {cpu_limits()['ORDERRELAY_CPUS_LARGE']} (lower this with ORDERRELAY_CPUS)")
     print(f"  info  Compose project: {stack.project}")
     if problems:
         raise Failure(f"Not ready: {', '.join(problems)}")
@@ -363,7 +409,9 @@ class AddonStack(Stack):
                                   "--without-demo", "--http-interface=127.0.0.1", *options, output=log)
 
     def install(self, database, name, *options, **mount):
-        if self.odoo(database, name, *options, "--log-level=warn", **mount).wait():
+        process = self.odoo(database, name, *options, "--log-level=warn", **mount)
+        finish(process, f"Odoo ({name})", TEST_LIMIT)
+        if process.returncode:
             raise Failure(f"Odoo failed:\n{(self.logs / f'{name}.log').read_text()[-3000:]}")
 
     def new_database(self, name, template=None):
@@ -401,36 +449,55 @@ class AddonStack(Stack):
                 self.compose("--profile", "tools", "down", "--volumes", capture=True, check=False)
 
 
+def test_tools():
+    """The tests of this file. They need neither Docker nor Odoo."""
+    folder = ROOT / "tests/tools"
+    expected = sum(path.read_text().count("\n    def test_") for path in folder.glob("test_*.py"))
+    result = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(folder)],
+                            capture_output=True, text=True, check=False, timeout=TEST_LIMIT)
+    ran = re.search(r"^Ran (\d+) tests?", result.stderr, re.M)
+    if result.returncode or not expected or not ran or int(ran[1]) != expected:
+        raise Failure(f"Tests of the tools:\n{result.stderr[-3000:]}")
+    say(f"Tools: {ran[1]} of {expected} tests passed")
+
+
 def unit_tests(args):
     """Fresh install, then the addon's tests in parallel databases. Fails on any gap in what was run."""
+    test_tools()
     discovered = discover_tests()
     if not discovered or set(discovered) != {name for shard in SHARDS for name in shard}:
         raise Failure(f"SHARDS does not match the test classes found: {sorted(discovered)}")
     with AddonStack().ready(keep=args.reuse) as stack:
         logs = stack.logs
-        say(f"Running {sum(discovered.values())} tests in {len(SHARDS)} parallel databases")
-        runs = []
-        for number, shard in enumerate(SHARDS, 1):
-            stack.new_database(f"relay_shard_{number}", template="relay_base")
-            tags = ",".join(f"/order_relay:{name}" for name in shard)
-            runs.append((number, shard, stack.odoo(
-                f"relay_shard_{number}", f"shard-{number}", "-u", "order_relay", "--test-tags", tags)))
-        total, failed = 0, []
-        for number, shard, process in runs:
-            code = process.wait()
-            text = (logs / f"shard-{number}.log").read_text()
-            summary = re.search(r"(\d+) failed, (\d+) error\(s\) of (\d+) tests", text)
-            ran = int(summary[3]) if summary else 0
-            expected = sum(discovered[name] for name in shard)
-            total += ran
-            ok = code == 0 and summary and summary[1] == summary[2] == "0" and ran == expected
-            print(f"  {'ok  ' if ok else 'FAIL'}  {', '.join(shard)}: {ran} of {expected} tests ran")
-            for line in re.findall(r"WORKLOAD .*", text):
-                print(f"        {line}")
-            if not ok:
-                failed.append(number)
-                blocks = re.findall(r"^\S+ \S+ \d+ ERROR .*(?:\n(?!\d{4}-).*)*", text, re.M)
-                print("\n".join(block[-1800:] for block in blocks[:args.show]) or text[-3000:])
+        parallel = parallel_groups(float(cpu_limits()["ORDERRELAY_CPUS_LARGE"]))
+        say(f"Running {sum(discovered.values())} tests in {len(SHARDS)} databases, {parallel} at a time")
+        total, failed, groups = 0, [], list(enumerate(SHARDS, 1))
+        for first in range(0, len(groups), parallel):
+            runs = []
+            for number, shard in groups[first:first + parallel]:
+                stack.new_database(f"relay_shard_{number}", template="relay_base")
+                tags = ",".join(f"/order_relay:{name}" for name in shard)
+                runs.append((number, shard, stack.odoo(
+                    f"relay_shard_{number}", f"shard-{number}", "-u", "order_relay", "--test-tags", tags)))
+            for number, shard, process in runs:
+                try:
+                    finish(process, f"Test group {number}", TEST_LIMIT)
+                except Failure as failure:  # counts as failed; the others still have to be waited for
+                    print(f"  {failure}")
+                code = process.returncode
+                text = (logs / f"shard-{number}.log").read_text()
+                summary = re.search(r"(\d+) failed, (\d+) error\(s\) of (\d+) tests", text)
+                ran = int(summary[3]) if summary else 0
+                expected = sum(discovered[name] for name in shard)
+                total += ran
+                ok = code == 0 and summary and summary[1] == summary[2] == "0" and ran == expected
+                print(f"  {'ok  ' if ok else 'FAIL'}  {', '.join(shard)}: {ran} of {expected} tests ran")
+                for line in re.findall(r"WORKLOAD .*", text):
+                    print(f"        {line}")
+                if not ok:
+                    failed.append(number)
+                    blocks = re.findall(r"^\S+ \S+ \d+ ERROR .*(?:\n(?!\d{4}-).*)*", text, re.M)
+                    print("\n".join(block[-1800:] for block in blocks[:args.show]) or text[-3000:])
         say(f"{total} tests ran")
         if failed:
             raise Failure(f"Failing groups: {failed}. Full logs: {logs}")
@@ -521,7 +588,7 @@ def lint(args):
                for name, command in checks.items()}
     failed = []
     for name, process in running.items():
-        output = process.communicate()[0]
+        output = finish(process, name, TEST_LIMIT)[0]
         print(f"  {'FAIL' if process.returncode else 'ok  '}  {name}")
         if process.returncode:
             failed.append(name)
@@ -557,7 +624,10 @@ class Checks:
             "run", "--rm", "--no-deps", "-T", "runner", *command, output=subprocess.PIPE) for _, _, *command in checks]
         last_lines = []
         for (check, evidence, *_), process in zip(checks, processes, strict=True):
-            output = process.communicate()[0].strip()
+            try:
+                output = finish(process, evidence, TEST_LIMIT)[0].strip()
+            except Failure as failure:  # counts as failed; the others still have to be waited for
+                output = str(failure)
             last_lines.append(output.splitlines()[-1].strip() if output else "")
             if process.returncode:
                 print(output[-3000:])
@@ -669,7 +739,7 @@ def load(args):
     watcher.start()
     try:
         say(f"{args.orders} orders in the real store")
-        code = stack.live("load.py", str(args.orders))
+        code = stack.live("load.py", str(args.orders), limit=300 + 10 * args.orders)
     finally:
         stop.set()
         watcher.join()
@@ -695,6 +765,8 @@ def verify(args):
     unit_ok = unit.returncode == 0 and ran and int(ran[1]) == discovered
     for check in ("A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"):
         record(check, "addon tests, in-memory store", unit_ok, f"{ran[1] if ran else 0} of {discovered} ran")
+    tools = re.search(r"Tools: .* tests passed", output)
+    record("Tools", "limits and waiting", tools, tools[0] if tools else "")
     workload = re.search(r"WORKLOAD .*", output)
     record("Workload", "simulator, not live throughput", unit_ok and workload, workload[0] if workload else "")
 
@@ -726,9 +798,9 @@ def verify(args):
 
     say("Browser")
     if subprocess.run(["docker", "build", "-q", "-t", f"{stack.project}-browser", str(ROOT / "deploy/browser")],
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=STEP_LIMIT).returncode:
         raise Failure("The browser image could not be built")
-    browser = stack.compose("run", "--rm", "--no-deps", "-T", "browser", capture=True, check=False).stdout
+    browser = stack.compose("run", "--rm", "--no-deps", "-T", "browser", capture=True, check=False, limit=TEST_LIMIT).stdout
     passed = re.search(r"(\d+) passed", browser)
     wanted = (ROOT / "tests/e2e/test_order_exceptions.py").read_text().count("\ndef test_")
     browser_ok = passed and int(passed[1]) == wanted and "failed" not in browser and "skipped" not in browser
@@ -736,7 +808,7 @@ def verify(args):
         print(browser[-4000:])
     for check in ("A05", "A06", "A11"):
         record(check, "browser on the live systems", browser_ok, f"{passed[1] if passed else 0} of {wanted} passed")
-    required = {f"A{n:02}" for n in range(1, 12)} | {"Workload"}
+    required = {f"A{n:02}" for n in range(1, 12)} | {"Workload", "Tools"}
     missing, failed = sorted(required - results.keys()), checks.failed()
     report = LOCAL / "verification.json"
     report.write_text(json.dumps({

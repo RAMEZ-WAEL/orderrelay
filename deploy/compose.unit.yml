@@ -7,7 +7,7 @@ services:
     command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
     tmpfs: ["/var/lib/postgresql/data:size=2g"]  # memory, so it needs an end
     mem_limit: 2500m
-    cpus: 4
+    cpus: ${ORDERRELAY_CPUS_LARGE:-1}
     networks: [unit]
     healthcheck:
       test: [CMD-SHELL, pg_isready -U odoo -d postgres]
@@ -21,6 +21,6 @@ services:
     volumes: ["../addons:/mnt/extra-addons:ro"]
     networks: [unit]
     mem_limit: 1500m
-    cpus: 1  # up to four of these run side by side
+    cpus: ${ORDERRELAY_CPUS_SMALL:-1}  # up to four of these run side by side
 networks:
   unit: {internal: true}

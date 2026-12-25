@@ -33,7 +33,8 @@ Results of the last run are in [verification](verification.md), measurements in 
 
 The heavy parts of `make verify` run one after the other. Every service with real work has a limit for memory and processor, the
 database of the addon tests may use 2 GB of memory, and one measurement takes at most 1,000 orders. `verify`, `workload`, `load` and
-`package` refuse to start with less than 3 GB of free memory or 8 GB of free disk. Disk speed is not limited: on a shared disk, a slowed
+`package` refuse to start with less than 3 GB of free memory or 8 GB of free disk. The processor limits
+adapt to the machine; `ORDERRELAY_CPUS=1.5 make verify` lowers them to 1.5 per service. Disk speed is not limited: on a shared disk, a slowed
 container can hold up the others. Start only one of these commands at a time.
 
 ## Break the store yourself

@@ -121,7 +121,7 @@ def main():
         return {**headers, "X-WC-Webhook-Topic": topic, "X-WC-Webhook-Delivery-ID": uuid.uuid4().hex}
 
     # Nine test deliveries: one exact repeat, two released at the same instant, six more with new IDs.
-    answers, barrier = [], threading.Barrier(2)
+    answers, barrier = [], threading.Barrier(2, timeout=60)
 
     def together(extra):
         barrier.wait()

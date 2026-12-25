@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- The processor limits of the local stacks adapt to the machine. In 1.1.0 Docker refused to start some containers with fewer
+  than four processors. `ORDERRELAY_CPUS` sets a lower ceiling.
+
 ## 1.1.0
 
 ### Fixed

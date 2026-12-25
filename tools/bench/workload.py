@@ -50,12 +50,14 @@ def timed(work):
 
 def drain(model):
     """Work like the scheduled action, until every retry is settled too."""
-    while True:
+    deadline = time.monotonic() + 300 + 3 * ORDERS
+    while time.monotonic() < deadline:
         env[model]._drain()  # noqa: F821 - env comes from odoo shell
         env.cr.rollback()  # noqa: F821
         if not env[model].search_count([("state", "=", "pending")]):  # noqa: F821
             return
         time.sleep(0.1)
+    raise TimeoutError(f"{model} still has unfinished jobs")
 
 
 shop = SlowStore()

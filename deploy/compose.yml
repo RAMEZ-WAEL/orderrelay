@@ -46,7 +46,7 @@ x-store-cli: &store-cli
     HOME: /tmp
   networks: [private]
   mem_limit: 512m
-  cpus: 1
+  cpus: ${ORDERRELAY_CPUS_SMALL:-1}
 
 # Every service has a limit for memory and processor, so a load test cannot take the whole machine.
 services:
@@ -59,7 +59,7 @@ services:
     volumes: [odoo-db:/var/lib/postgresql/data]
     networks: [private]
     mem_limit: 1g
-    cpus: 2
+    cpus: ${ORDERRELAY_CPUS_MEDIUM:-1}
     healthcheck:
       test: [CMD-SHELL, pg_isready -U odoo -d postgres]
       interval: 2s
@@ -75,7 +75,7 @@ services:
     depends_on:
       odoo-db: {condition: service_healthy}
     mem_limit: 2g
-    cpus: 2
+    cpus: ${ORDERRELAY_CPUS_MEDIUM:-1}
     healthcheck:
       test: [CMD-SHELL, "curl -fs http://127.0.0.1:8069/web/health >/dev/null"]
       interval: 3s
@@ -95,7 +95,7 @@ services:
     volumes: [store-db:/var/lib/mysql]
     networks: [private]
     mem_limit: 512m
-    cpus: 2
+    cpus: ${ORDERRELAY_CPUS_MEDIUM:-1}
     healthcheck:
       test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
       interval: 2s
@@ -110,7 +110,7 @@ services:
     volumes: *store-volumes
     networks: [private]
     mem_limit: 1g
-    cpus: 2
+    cpus: ${ORDERRELAY_CPUS_MEDIUM:-1}
     depends_on:
       store-db: {condition: service_healthy}
     healthcheck:
@@ -205,9 +205,9 @@ services:
     profiles: [tools]
     ipc: host
     mem_limit: 3g
-    cpus: 4
+    cpus: ${ORDERRELAY_CPUS_LARGE:-1}
     user: ${HOST_USER}  # so the screenshots belong to the person who ran the tests
-    entrypoint: [python3, -m, pytest, -p, no:cacheprovider, -q, --tb=short, -n, "3", --durations=8]
+    entrypoint: [python3, -m, pytest, -p, no:cacheprovider, -q, --tb=short, -n, "${ORDERRELAY_BROWSERS:-1}", --durations=8]
     working_dir: /e2e
     volumes:
       - ../tests/e2e:/e2e:ro

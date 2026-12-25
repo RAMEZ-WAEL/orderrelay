@@ -94,7 +94,7 @@ def burst():
     work = [(notify, body, topic) for body in bodies for topic in ("order.created", "order.updated") * 2]
     work += [(approve, session, *preview) for session, preview in zip(sessions, previews, strict=False)]
     work += [(sessions[4], "relay.store", "action_check_now", [fixture.connection["id"]])]
-    start = threading.Barrier(len(work))
+    start = threading.Barrier(len(work), timeout=60)
 
     def together(job):
         start.wait()
