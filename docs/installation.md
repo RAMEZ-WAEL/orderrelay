@@ -53,7 +53,8 @@ it on a copy of the database first.
    the queue. Nothing is imported before you approve it.
 
 Both systems need public or privately trusted certificates. For a private certificate authority, enter its path on the Odoo
-server in **CA bundle path**. Odoo needs at least one cron worker (`--max-cron-threads`).
+server in **CA bundle path**. Odoo needs at least one cron worker. With `--max-cron-threads=3`
+imports, store updates and store checks do not wait for each other.
 
 ## Store settings
 

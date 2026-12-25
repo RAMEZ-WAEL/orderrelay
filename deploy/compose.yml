@@ -65,7 +65,7 @@ services:
     <<: *odoo
     command: >-
       odoo -d orderrelay --db-filter=^orderrelay$$ --no-database-list --proxy-mode
-      --workers=2 --max-cron-threads=1 --gevent-port=8072 --smtp=127.0.0.1 --smtp-port=9
+      --workers=2 --max-cron-threads=3 --gevent-port=8072 --smtp=127.0.0.1 --smtp-port=9
       --limit-time-real=180 --http-interface=0.0.0.0
     depends_on:
       odoo-db: {condition: service_healthy}

@@ -81,6 +81,11 @@ def main(count):
     completed = time.monotonic() - delivering
     print(f"  {time.monotonic() - started:6.1f} s  all delivered and completed in the store", flush=True)
 
+    # The store announces every completion as well. Those echoes belong to the work.
+    echo = ("claimed_status", "=", "completed")
+    wait_for("the store's echoes", lambda: number("relay.event", echo) >= count and not number(
+        "relay.event", ("state", "=", "pending")), timeout=patience, interval=1)
+    settled = time.monotonic() - delivering
     events = operator.search_read("relay.event", [mine], ["received_at", "processed_at", "outcome", "attempts", "state"])
     statuses = Counter()
     for page in range(1, count // 100 + 2):
@@ -96,7 +101,7 @@ def main(count):
             seconds(e["received_at"], e["processed_at"]) for e in events if e["outcome"] == "imported"]),
         "delivery_seconds": round(delivered, 1), "completed_after_delivery_started_seconds": round(completed, 1),
         "orders_per_minute_delivered_to_completed": round(count / completed * 60, 1),
-        "store_statuses": dict(statuses), "in_review": number("relay.order", ("issue_code", "!=", False)),
+        "last_echo_after_delivery_started_seconds": round(settled, 1), "store_statuses": dict(statuses), "in_review": number("relay.order", ("issue_code", "!=", False)),
         "duplicate_sales": int(fixture.measure()[0]) - count,
     }
     expect(fixture.measure() == (count, 0, count, 0, 0, 0), f"final native records: {fixture.measure()}")
