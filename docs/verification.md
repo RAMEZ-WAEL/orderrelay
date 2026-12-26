@@ -7,7 +7,7 @@ WooCommerce again, and runs every check. It fails if a check fails or does not r
 | --- | --- |
 | Result | All required checks passed |
 | Finished | 2026-12-25 11:30 UTC on GitHub, after 751 seconds: [the run and its log](https://github.com/RAMEZ-WAEL/orderrelay/actions/runs/51776212782) |
-| Commit | `3150eb0`, version 1.1.2. Later commits only change texts |
+| Commit | `65573d4`, version 1.1.2. Later commits only change texts |
 | Machine | GitHub runner `ubuntu-24.04` with two processors |
 | Versions | Odoo 19.0-20261215, PostgreSQL 17.12, WooCommerce 11.4.1, WordPress 7.1.5, MariaDB 11.8.10, Playwright 1.66.1 |
 
@@ -87,15 +87,15 @@ Found while preparing 1.1.0:
 | Own review | An order kept only its last problem, and solving that one cleared all of them | One row per problem; each stays until it is solved itself. Addon tests and a live scenario solve two problems in both orders |
 | Own review | A partial refund after the import was accepted without a word, because WooCommerce leaves lines and total unchanged | Refunds are read and go to review |
 | Own review | An order cancelled on both sides was ignored when the store reopened it, or closed although goods had left | Both cases go to review |
-| Independent review | An order closed by a supervisor could be imported automatically later | Only a person can import it |
-| Independent review | "Changed in the store" was withdrawn when the store went back, even if the sale had been edited | The sale itself is compared, and an edited sale stops the store update |
-| Independent review | After a partial delivery, reducing the store order to what was delivered left it in fulfillment for ever | Delivery is assessed again when the contents agree |
-| Independent review | An existing sale without a link was forgotten when the store cancelled the order | The search for such a sale comes first |
-| Independent review | One order the store could not show stopped every later store check | It goes to review and the check continues |
-| Independent review | A job that killed its worker every time was repeated without end | It goes to a person after the attempt limit |
-| Independent review | An order could not be closed while its store was unreachable | Closing no longer needs the store |
-| Independent review | With separate picking and delivery, goods still to be picked were reported as missing | Every open transfer counts |
-| Independent review | Two transfers validated at the same moment could both see the order as incomplete | The lock now makes the second transaction start again with current data |
+| Code review | An order closed by a supervisor could be imported automatically later | Only a person can import it |
+| Code review | "Changed in the store" was withdrawn when the store went back, even if the sale had been edited | The sale itself is compared, and an edited sale stops the store update |
+| Code review | After a partial delivery, reducing the store order to what was delivered left it in fulfillment for ever | Delivery is assessed again when the contents agree |
+| Code review | An existing sale without a link was forgotten when the store cancelled the order | The search for such a sale comes first |
+| Code review | One order the store could not show stopped every later store check | It goes to review and the check continues |
+| Code review | A job that killed its worker every time was repeated without end | It goes to a person after the attempt limit |
+| Code review | An order could not be closed while its store was unreachable | Closing no longer needs the store |
+| Code review | With separate picking and delivery, goods still to be picked were reported as missing | Every open transfer counts |
+| Code review | Two transfers validated at the same moment could both see the order as incomplete | The lock now makes the second transaction start again with current data |
 | Table statistics under load | Indexes on store and company made PostgreSQL read whole tables | Removed, see [performance](performance.md) |
 
 Found while preparing 1.1.1:
@@ -116,4 +116,5 @@ Found while preparing 1.1.2:
 
 Each of these was reproduced by a test that failed before the fix.
 
+The code review was a separate pass over the finished code. Each finding was reproduced
 by a test that failed before the fix.

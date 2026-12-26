@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/RAMEZ-WAEL/orderrelay/actions/workflows/ci.yml/badge.svg)](https://github.com/RAMEZ-WAEL/orderrelay/actions/workflows/ci.yml)
 
-**Every paid WooCommerce order becomes exactly one Odoo sale, and the ones that go missing are found and recovered safely.**
+**An Odoo 19 addon that imports paid WooCommerce orders without duplicates and finds the ones that went missing.**
 
-OrderRelay is an Odoo 19 Community addon with a real, locally running WooCommerce store. It imports orders, lets the
-warehouse deliver them in standard Odoo, and marks the store order completed only after full delivery. When a
-notification is repeated, late or lost, the result does not change: one order, one sale, one transfer.
+The project comes with a real WooCommerce store that runs on your machine. OrderRelay imports its orders, the warehouse
+delivers them in standard Odoo, and the store order is marked completed after full delivery. If a notification is repeated,
+late or lost, you still end up with one sale and one transfer per order.
 
 ![A lost order is found by a store check, previewed, approved, and becomes one confirmed sale. Then a supervisor maps an unknown product](docs/images/walkthrough.gif)
 
-This is a portfolio project that runs on your machine with synthetic data. It has not been used in production.
+This is a portfolio project with synthetic data. It has not been used in production.
 
 ## The problem
 
@@ -50,7 +50,7 @@ The first start downloads several images. Without Make, use `python3 tools/order
 | `make stop` | Stops the demo and keeps its data |
 | `make remove` | Deletes this copy's containers, volumes and generated secrets |
 
-## See it fail, then recover
+## Two failures you can try
 
 `make replay` prints what Odoo actually holds at five moments. It exits with an error if any row differs.
 
@@ -62,7 +62,7 @@ The first start downloads several images. Without Make, use `python3 tools/order
 | Warehouse validates delivery | 1 | 1 done | 8 | 0 | 8 |
 | One late notification | 1 | 1 done | 8 | 0 | 8 |
 
-`make recover` prepares the opposite problem, an order Odoo never heard about. The recording at the top shows its recovery; the
+`make recover` creates an order that Odoo never heard about. The recording at the top shows its recovery; the
 [demo script](docs/demo.md) has the exact clicks. Nothing changes before a person has seen what the import would do:
 
 ![Preview of a recovered order: 2 ordered, 10 free now, 8 free after import](docs/images/recovery-preview.png)
@@ -98,10 +98,10 @@ sequenceDiagram
     end
 ```
 
-A notification is only a signal. The worker always reads the current order from the store, so old, repeated and
+The notification itself is not trusted. The worker always reads the current order from the store, so old, repeated and
 out-of-order messages cannot move anything backwards.
 
-## Claims, code and tests
+## Where to find it in the code
 
 | Claim | Code | Tests |
 | --- | --- | --- |
@@ -162,10 +162,6 @@ Odoo 19.0 Community (LGPL-3), PostgreSQL 17, WordPress 7.1 (GPL-2.0-or-later), W
 MariaDB 11.8 (GPL-2.0) and nginx 1.29 (BSD-2-Clause). Tests use Playwright (Apache-2.0) and pytest (MIT). They are
 downloaded from their publishers in pinned versions, used unmodified, and keep their own licenses. OrderRelay is not affiliated
 with Odoo S.A. or Automattic.
-
-## How this was built
-
-checks are written down in [docs](docs/), so you can judge the result yourself.
 
 ## Copyright
 
