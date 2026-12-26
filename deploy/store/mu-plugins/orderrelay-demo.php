@@ -57,21 +57,23 @@ add_filter(
 
 /*
  * Records each genuine delivery (body and headers, no secret) so the replay tool can resend the exact
- * bytes the store produced instead of inventing a payload.
+ * bytes the store produced instead of inventing a payload. WooCommerce derives the delivery ID from the current second,
+ * so two changes of one order can share it. The time in the file name keeps both.
  */
 add_action(
 	'woocommerce_webhook_delivery',
 	function ( $http_args, $response, $duration, $arg ) {
 		$delivery = $http_args['headers']['X-WC-Webhook-Delivery-ID'];
+		$sent_at  = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
 		$record   = array(
 			'order_id' => (int) $arg,
 			'status'   => is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ),
 			'error'    => is_wp_error( $response ) ? $response->get_error_message() : null,
-			'sent_at'  => gmdate( 'c' ),
+			'sent_at'  => $sent_at->format( 'Y-m-d\TH:i:s.uP' ),
 			'headers'  => $http_args['headers'],
 			'body'     => $http_args['body'],
 		);
-		$file = '/var/orderrelay/captures/' . (int) $arg . '-' . preg_replace( '/[^a-zA-Z0-9-]/', '', $delivery ) . '.json';
+		$file = '/var/orderrelay/captures/' . (int) $arg . '-' . preg_replace( '/[^a-zA-Z0-9-]/', '', $delivery ) . $sent_at->format( '-Uu' ) . '.json';
 		file_put_contents( $file . '.tmp', wp_json_encode( $record ) );
 		rename( $file . '.tmp', $file );
 	},
